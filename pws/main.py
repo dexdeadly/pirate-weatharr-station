@@ -30,6 +30,7 @@ from urllib.error import HTTPError, URLError
 from urllib.request import Request, urlopen
 
 from pws import icons_anim, layout, logrotate, map_tiles, noaa_radar, normalize, regional, status, surf, theme
+from pws.music import scan_tracks, start_music
 from pws.nws_alerts import NWSAlertPoller
 from dataclasses import dataclass
 
@@ -809,31 +810,27 @@ def _build_disable_checker() -> Optional[Callable[[], bool]]:
 # main
 # ---------------------------------------------------------------------------
 
-def _build_music_playlist(cfg: Config) -> str | None:
+def _find_music_tracks(cfg: Config) -> list[Path]:
     """
-    Write an ffmpeg concat playlist for the background music bed.
+    Locate the background-music tracks.
 
-    Returns ``None`` when music is disabled or no audio files are present, in
-    which case the stream carries a silent audio track. Every outcome is logged
-    so a silent channel can be diagnosed from the station's log alone.
+    Returns an empty list when music is disabled or no audio files are present,
+    in which case the stream carries a silent audio track. Every outcome is
+    logged so a silent channel can be diagnosed from the station's log alone.
     """
     if cfg.music_volume <= 0.0:
         print("[music] disabled (volume is 0)", flush=True)
-        return None
+        return []
     if not cfg.music_dir:
         print("[music] no music directory could be located", flush=True)
-        return None
+        return []
 
     directory = Path(cfg.music_dir).expanduser()
     if not directory.is_dir():
         print(f"[music] directory not found: {directory}", flush=True)
-        return None
+        return []
 
-    tracks = [
-        p for p in sorted(directory.iterdir())
-        if p.is_file() and p.suffix.lower() in
-        {".mp3", ".m4a", ".aac", ".wav", ".flac", ".ogg", ".oga"}
-    ]
+    tracks = scan_tracks(directory)
     if not tracks:
         print(
             f"[music] no audio files in {directory} - the channel will be "
@@ -841,14 +838,39 @@ def _build_music_playlist(cfg: Config) -> str | None:
             f"restart to enable background music.",
             flush=True,
         )
-        return None
+        return []
 
-    # Pick one track at random rather than concatenating the whole folder:
-    # the concat demuxer expects matching codec parameters across segments,
-    # so a mix of formats/sample rates can glitch or stall at a boundary.
-    # Looping a single file sidesteps that and still varies station to
-    # station and restart to restart.
-    track = random.choice(tracks)
+    print(
+        f"[music] {len(tracks)} track(s) in {directory} at "
+        f"{int(cfg.music_volume * 100)}% volume - playing all of them in "
+        f"shuffled order, repeating the whole list",
+        flush=True,
+    )
+    return tracks
+
+
+def _build_music_input(cfg: Config) -> tuple[str | None, str | None]:
+    """
+    Returns ``(music_fifo, music_playlist)`` for the streamer.
+
+    Normally a feeder thread decodes every track in the folder, one after
+    another in shuffled order, into a pipe that ffmpeg reads as one endless
+    audio stream (see pws/music.py). The whole list repeats, reshuffled, each
+    time it finishes. Only on platforms without named pipes does this fall
+    back to a concat playlist of the whole folder.
+    """
+    tracks = _find_music_tracks(cfg)
+    if not tracks:
+        return None, None
+    fifo = start_music(Path(cfg.music_dir).expanduser())
+    if fifo:
+        return fifo, None
+    return None, _write_concat_playlist(tracks)
+
+
+def _write_concat_playlist(tracks: list[Path]) -> str | None:
+    tracks = list(tracks)
+    random.shuffle(tracks)
 
     # One playlist per station process: sibling stations share a plugin key, and
     # a fixed name can also collide with a leftover from a previous run under a
@@ -860,17 +882,12 @@ def _build_music_playlist(cfg: Config) -> str | None:
     playlist = Path(tempfile.gettempdir()) / f"{key}_station{station}_{os.getpid()}_music.txt"
     try:
         with playlist.open("w", encoding="utf-8") as fh:
-            fh.write("file '%s'\n" % track.as_posix().replace("'", "'\\''"))
+            for track in tracks:
+                fh.write("file '%s'\n" % track.as_posix().replace("'", "'\\''"))
     except OSError as exc:
         print(f"[music] could not write playlist to {playlist}: {exc} "
               f"- the channel will be silent.", flush=True)
         return None
-
-    print(
-        f"[music] chose '{track.name}' from {len(tracks)} track(s) in {directory} "
-        f"at {int(cfg.music_volume * 100)}% volume -> {playlist}",
-        flush=True,
-    )
     return str(playlist)
 
 
@@ -942,10 +959,11 @@ def main(argv: Optional[list[str]] = None) -> int:
     output_h = int(cfg.height) if cfg.height > 0 else BASE_HEIGHT
     scale = min(output_w / BASE_WIDTH, output_h / BASE_HEIGHT)
 
+    music_fifo, music_playlist = _build_music_input(cfg)
     streamer = FFMPEGStreamer(
         width=output_w, height=output_h, fps=cfg.output_fps,
         out_url=cfg.out_url, out_width=output_w, out_height=output_h,
-        music_fifo=None, music_playlist=_build_music_playlist(cfg),
+        music_fifo=music_fifo, music_playlist=music_playlist,
         music_volume=cfg.music_volume,
         video_encoder="auto", encoder_preset="veryfast",
         vb_kbps=cfg.video_kbps, ab_kbps=128,

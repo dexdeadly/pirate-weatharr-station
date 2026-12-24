@@ -20,6 +20,31 @@ from urllib.parse import urlparse
 from ctypes.util import find_library
 
 
+@lru_cache(maxsize=1)
+def input_thread_queue_supported() -> bool:
+    """Whether this ffmpeg accepts ``-thread_queue_size`` as an *input* option.
+
+    FFmpeg 9 (shipped in Dispatcharr's image from 0.35) dropped the input
+    form; passing it makes ffmpeg reject the whole command line with "cannot
+    be applied to input url", so the stream never starts. Older builds still
+    take it, where it keeps a bounded queue per input. Probe once and cache.
+    """
+    try:
+        proc = subprocess.run(
+            ["ffmpeg", "-hide_banner", "-nostdin", "-loglevel", "error",
+             "-thread_queue_size", "8",
+             "-f", "s16le", "-ar", "48000", "-ac", "2", "-i", os.devnull,
+             "-f", "null", "-"],
+            stdout=subprocess.DEVNULL, stderr=subprocess.PIPE,
+            timeout=15, text=True, errors="replace",
+        )
+    except Exception:
+        return False
+    # Judge by the message, not the exit code: an empty input can fail for
+    # unrelated reasons ("output file is empty") on builds that do accept it.
+    return "thread_queue_size" not in (proc.stderr or "")
+
+
 class FFMPEGStreamer:
     def __init__(
         self,
@@ -309,6 +334,11 @@ class FFMPEGStreamer:
                 return True
         return shutil.which("nvidia-smi") is not None
 
+    @staticmethod
+    def _input_queue(size: str) -> list[str]:
+        """``-thread_queue_size`` for the next input, if this ffmpeg takes it."""
+        return ["-thread_queue_size", size] if input_thread_queue_supported() else []
+
     def _dest(self) -> tuple[str, str, list[str], bool, bool]:
         """
         Returns: (format, url, extra_args, is_ts_like, is_http_ts)
@@ -387,7 +417,7 @@ class FFMPEGStreamer:
             # Each queued packet is a whole raw frame (~8 MB at 1080p RGBA,
             # ~33 MB at 4K); 8192 of them could queue tens of GB if the
             # encoder stalled. A short queue just applies backpressure.
-            "-thread_queue_size", "64",
+            *self._input_queue("64"),
             "-f", "rawvideo",
             "-pix_fmt", "rgba",
             "-s", f"{self.width}x{self.height}",
@@ -409,7 +439,7 @@ class FFMPEGStreamer:
 
         if self.voice_fifo:
             cmd += [
-                "-thread_queue_size", "4096",
+                *self._input_queue("4096"),
                 "-f", "s16le", "-ar", str(self.audio_sample_rate), "-ac", "2",
                 "-i", self.voice_fifo,
             ]
@@ -417,14 +447,14 @@ class FFMPEGStreamer:
 
         if self.music_fifo:
             cmd += [
-                "-thread_queue_size", "4096",
+                *self._input_queue("4096"),
                 "-f", "s16le", "-ar", str(self.audio_sample_rate), "-ac", "2",
                 "-i", self.music_fifo,
             ]
             music_idx = idx; idx += 1
         elif self.music_playlist and Path(self.music_playlist).exists():
             cmd += [
-                "-thread_queue_size", "4096",
+                *self._input_queue("4096"),
                 "-stream_loop", "-1",
                 "-f", "concat",
                 "-safe", "0",

@@ -377,8 +377,12 @@ the box. Add your own `.mp3`, `.m4a`, `.aac`, `.flac`, `.ogg` or `.wav` files
 pws/assets/music/
 ```
 
-Each run picks one at random, loops it indefinitely and mixes it under the video
-at the volume set in the plugin settings.
+Every track in the folder plays, one after another in shuffled order, mixed
+under the video at the volume set in the plugin settings. When the list
+finishes it is reshuffled and starts again, so the music never stops. The folder
+is rescanned on every pass, so tracks you add or remove are picked up without a
+restart. Mixed formats and sample rates are fine; a file that can't be decoded
+is skipped.
 
 If the folder is empty, or the volume is 0, the stream carries a silent audio
 track — the channel is valid and plays, there is simply nothing on the music
@@ -388,7 +392,8 @@ Every startup logs what happened, so a silent channel is easy to diagnose from
 the station's log (`pws_station<N>.log`):
 
 ```
-[music] 12 track(s) from /data/plugins/pirate_weatharr_station/assets/music at 50% volume -> ...
+[music] 12 track(s) in /data/plugins/pirate_weatharr_station/assets/music at 50% volume - playing all of them in shuffled order, repeating the whole list
+[music] now playing 'some-song.mp3'
 [music] no audio files in /data/plugins/pirate_weatharr_station/assets/music - the channel will be silent...
 [music] disabled (volume is 0)
 ```
