@@ -261,9 +261,10 @@ _SHARED_FIELDS: list[dict[str, Any]] = [
         "help_text": (
             "0 disables music. A few example tracks are included in the "
             "plugin's assets/music folder; add your own .mp3/.m4a/.aac/.flac/"
-            ".ogg/.wav files there (or remove the examples), then restart. One "
-            "is chosen at random and looped for the run. pws.log records which "
-            "track was picked."
+            ".ogg/.wav files there (or remove the examples). Every track in "
+            "the folder plays in shuffled order, and the whole list repeats "
+            "(reshuffled) when it finishes. Files added or removed are picked "
+            "up on the next pass. pws.log records each track as it starts."
         ),
     },
     {
@@ -442,7 +443,7 @@ def _build_fields() -> list[dict[str, Any]]:
 
 class Plugin:
     name = "PWS - Pirate Weather Station"
-    version = "1.6.0"
+    version = "1.6.1"
     description = (
         "TV-style weather channels powered by the Pirate Weather API. Runs up "
         "to three stations, each with its own location and Dispatcharr channel."
