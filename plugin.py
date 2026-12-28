@@ -106,6 +106,9 @@ def _host_has_leader_election() -> bool:
     except Exception:
         return False
 
+#: How often a process waiting for the cross-process start lock retries.
+_START_LOCK_POLL_SEC = 0.2
+
 #: Seconds after the plugin loads before auto-start checks the stations: long
 #: enough for Dispatcharr's DB and workers to be up after a container start.
 _AUTOSTART_DELAY_SEC = 20
@@ -199,6 +202,11 @@ _CLOCK_FORMATS = [
     {"value": "24", "label": "24-hour (14:05)"},
 ]
 
+_LANGUAGES = [
+    {"value": "en", "label": "English"},
+    {"value": "es", "label": "Español"},
+]
+
 _UNITS = [
     {"value": "us", "label": "Imperial (°F, mph, mi)"},
     {"value": "ca", "label": "Metric (°C, km/h, km)"},
@@ -242,6 +250,14 @@ _SHARED_FIELDS: list[dict[str, Any]] = [
         "default": "auto",
         "options": _CLOCK_FORMATS,
         "help_text": "12- or 24-hour times on screen: clock, sun times, tides, alerts, radar.",
+    },
+    {
+        "id": "language",
+        "label": "Language",
+        "type": "select",
+        "default": "en",
+        "options": _LANGUAGES,
+        "help_text": "Language for all on-screen text on the channel.",
     },
     {
         "id": "resolution",
@@ -1280,6 +1296,7 @@ class Plugin:
             # regrouping stations or editing any of them relaunches it.
             "locations": locations or [self._station_location(settings, idx)],
             "units": settings.get("units") or "us",
+            "lang": settings.get("language") or "en",
             "clock": self._clock_format(settings),
             "pages": self._page_order(settings),
             "page_seconds": self._page_seconds(settings),
@@ -1432,7 +1449,7 @@ class Plugin:
         clear = clear or []
         allowed = self._allowed_setting_keys()
         with transaction.atomic():
-            cfg = PluginConfig.objects.select_for_update().get(key=self._plugin_key)
+     https://github.com/dexdeadly/pirate-weatharr-station/pull/12/conflict?name=pws%252Fmain.py&ancestor_oid=8b5569b64e619b3bf0d7f02c6abfc4e6730fc2f9&base_oid=df40f4fa914a10c42c71e302e019aa7f26917780&head_oid=3de640f384a6abc878bdbd5187f96294f4c6d595       cfg = PluginConfig.objects.select_for_update().get(key=self._plugin_key)
             stored = dict(cfg.settings or {})
             stored.update(updates)
             for key in clear:
@@ -1451,23 +1468,28 @@ class Plugin:
     # -- helpers ----------------------------------------------------------
 
     @contextmanager
-    def _start_guard(self, timeout: float = _START_LOCK_TIMEOUT_SEC):
-        """Serialise starts across threads and Dispatcharr processes.
-
-        Both locks are polled with short sleeps rather than taken with a
-        blocking call: under gevent, time.sleep() yields to the hub, while a
-        blocking flock() would stall the whole uWSGI worker.
-        """
-        deadline = time.monotonic() + timeout
-        while not _START_LOCK.acquire(blocking=False):
-            if time.monotonic() >= deadline:
-                raise TimeoutError("PWS: another start/stop is still in progress")
-            time.sleep(0.05)
-        lock_file = None
-        try:
-            if fcntl:
-                lock_file = open(self._start_lock_path, "a+b")
-                while True:
+    def _start_guard(self):
+        with _START_LOCK:
+            lock_file = None
+            try:
+                if fcntl:
+                    lock_file = open(self._start_lock_path, "a+b")
+                    # Poll instead of blocking. Under uWSGI's gevent loop
+                    # (Dispatcharr's default) a blocking flock() is a raw
+                    # syscall that freezes the whole worker, including the
+                    # greenlet that already holds the lock through another
+                    # file handle, so the worker deadlocks on itself and every
+                    # other process queues behind it. time.sleep() is
+                    # gevent-patched, so polling lets the holder finish.
+                    while True:
+                        try:
+                            fcntl.flock(lock_file.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
+                            break
+                        except BlockingIOError:
+                            time.sleep(_START_LOCK_POLL_SEC)
+                yield
+            finally:
+                if lock_file and fcntl:
                     try:
                         fcntl.flock(lock_file.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
                         break
@@ -1807,6 +1829,7 @@ class Plugin:
             cmd += ["--lat", f"{coords[0]:.6f}", "--lon", f"{coords[1]:.6f}"]
         cmd += [
             "--units", (settings.get("units") or "us"),
+            "--lang", (settings.get("language") or "en"),
             "--clock", self._clock_format(settings),
             "--pages", self._page_order(settings),
             "--page-seconds", str(self._page_seconds(settings)),
