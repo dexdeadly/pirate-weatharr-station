@@ -66,7 +66,45 @@ except Exception:  # pragma: no cover - Windows
     fcntl = None
 
 
-_START_LOCK = threading.Lock()
+def _native_lock():
+    """A real OS lock even when gevent has monkey-patched ``threading``.
+
+    The leader service runs on a native thread; a gevent lock shared with
+    greenlets in the same process is not safe there.
+    """
+    try:
+        import gevent.monkey
+        if gevent.monkey.is_module_patched("threading"):
+            return gevent.monkey.get_original("threading", "Lock")()
+    except Exception:
+        pass
+    return threading.Lock()
+
+
+_START_LOCK = _native_lock()
+
+#: Longest any caller waits for the start lock before giving up. The lock is
+#: always polled (never a blocking flock), so a waiting gevent worker keeps
+#: serving requests instead of freezing every request it holds.
+_START_LOCK_TIMEOUT_SEC = 60
+
+
+def _gevent_patched() -> bool:
+    """True inside Dispatcharr's uWSGI workers (gevent, monkey-patched)."""
+    try:
+        import gevent.monkey
+        return gevent.monkey.is_module_patched("threading")
+    except Exception:
+        return False
+
+
+def _host_has_leader_election() -> bool:
+    """Dispatcharr 0.34+ runs one persistent service per plugin cluster-wide."""
+    try:
+        import apps.plugins.service_runner  # noqa: F401
+        return True
+    except Exception:
+        return False
 
 #: How often a process waiting for the cross-process start lock retries.
 _START_LOCK_POLL_SEC = 0.2
@@ -74,6 +112,9 @@ _START_LOCK_POLL_SEC = 0.2
 #: Seconds after the plugin loads before auto-start checks the stations: long
 #: enough for Dispatcharr's DB and workers to be up after a container start.
 _AUTOSTART_DELAY_SEC = 20
+
+#: How often the auto-start owner re-checks that wanted stations are running.
+_AUTOSTART_RECHECK_SEC = 60
 
 #: One auto-start check per process (every uWSGI worker, daphne and Celery
 #: loads the plugin; the start lock and PID/token checks make the extra ones
@@ -277,9 +318,10 @@ _SHARED_FIELDS: list[dict[str, Any]] = [
         "help_text": (
             "0 disables music. A few example tracks are included in the "
             "plugin's assets/music folder; add your own .mp3/.m4a/.aac/.flac/"
-            ".ogg/.wav files there (or remove the examples), then restart. One "
-            "is chosen at random and looped for the run. pws.log records which "
-            "track was picked."
+            ".ogg/.wav files there (or remove the examples). Every track in "
+            "the folder plays in shuffled order, and the whole list repeats "
+            "(reshuffled) when it finishes. Files added or removed are picked "
+            "up on the next pass. pws.log records each track as it starts."
         ),
     },
     {
@@ -458,7 +500,7 @@ def _build_fields() -> list[dict[str, Any]]:
 
 class Plugin:
     name = "PWS - Pirate Weather Station"
-    version = "1.6.0"
+    version = "1.6.3"
     description = (
         "TV-style weather channels powered by the Pirate Weather API. Runs up "
         "to three stations, each with its own location and Dispatcharr channel."
@@ -553,7 +595,11 @@ class Plugin:
     def run(self, action: str, params: Dict[str, Any],
             context: Dict[str, Any]) -> Dict[str, Any]:
         action = (action or "").lower()
-        if self._migrate_legacy_install():
+        try:
+            migrated = self._migrate_legacy_install()
+        except TimeoutError:
+            migrated = False
+        if migrated:
             # Settings changed underneath the caller; act on the adopted ones.
             context = dict(context or {})
             context["settings"] = self._fresh_settings(context.get("settings") or {})
@@ -603,12 +649,43 @@ class Plugin:
         # disabled; they must never launch stations themselves.
         if os.environ.get("PWS_RUN_TOKEN"):
             return
+        # Dispatcharr 0.34+: on_leader_acquired() runs auto-start in exactly
+        # one process. Never start our own thread there: in a uWSGI worker it
+        # is a greenlet on the request loop, and doing lock and DB work in
+        # every process at once is what froze Dispatcharr after a restart.
+        if _host_has_leader_election() or _gevent_patched():
+            return
         _AUTOSTART_SCHEDULED = True
         threading.Thread(target=self._autostart_after_delay,
                          name="pws-autostart", daemon=True).start()
 
+    def on_leader_acquired(self, context: Dict[str, Any]) -> None:
+        """Dispatcharr 0.34+: this process alone owns auto-start.
+
+        Runs on a native thread supplied by Dispatcharr, so it never blocks a
+        gevent worker. After the start-up delay it restores the stations, then
+        keeps checking once a minute so a crashed station comes back too.
+        """
+        start_service = (context or {}).get("start_service")
+        if not callable(start_service):
+            return
+
+        def service(stop_event: Any) -> None:
+            _log.info("PWS: auto-start owner is this process (pid %s)", os.getpid())
+            if stop_event.wait(_AUTOSTART_DELAY_SEC):
+                return
+            while not stop_event.is_set():
+                self._autostart_pass()
+                if stop_event.wait(_AUTOSTART_RECHECK_SEC):
+                    return
+
+        start_service(service, name="autostart")
+
     def _autostart_after_delay(self) -> None:
         time.sleep(_AUTOSTART_DELAY_SEC)
+        self._autostart_pass()
+
+    def _autostart_pass(self) -> None:
         try:
             self._migrate_legacy_install()
         except Exception:
@@ -736,8 +813,11 @@ class Plugin:
         # runs in every Dispatcharr process at once; re-reading settings under
         # the lock means a later process sees the PIDs an earlier one just
         # launched instead of a stale snapshot, so stations never start twice.
-        with self._start_guard():
-            return self._handle_start_locked(context)
+        try:
+            with self._start_guard():
+                return self._handle_start_locked(context)
+        except TimeoutError as exc:
+            return {"status": "error", "message": f"{exc}. Try again in a minute."}
 
     def _fresh_settings(self, fallback: Dict[str, Any]) -> Dict[str, Any]:
         try:
@@ -1369,7 +1449,7 @@ class Plugin:
         clear = clear or []
         allowed = self._allowed_setting_keys()
         with transaction.atomic():
-            cfg = PluginConfig.objects.select_for_update().get(key=self._plugin_key)
+     https://github.com/dexdeadly/pirate-weatharr-station/pull/12/conflict?name=pws%252Fmain.py&ancestor_oid=8b5569b64e619b3bf0d7f02c6abfc4e6730fc2f9&base_oid=df40f4fa914a10c42c71e302e019aa7f26917780&head_oid=3de640f384a6abc878bdbd5187f96294f4c6d595       cfg = PluginConfig.objects.select_for_update().get(key=self._plugin_key)
             stored = dict(cfg.settings or {})
             stored.update(updates)
             for key in clear:
@@ -1411,10 +1491,23 @@ class Plugin:
             finally:
                 if lock_file and fcntl:
                     try:
-                        fcntl.flock(lock_file.fileno(), fcntl.LOCK_UN)
-                    except Exception:
-                        pass
-                    lock_file.close()
+                        fcntl.flock(lock_file.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
+                        break
+                    except BlockingIOError:
+                        if time.monotonic() >= deadline:
+                            raise TimeoutError(
+                                "PWS: another Dispatcharr process is still starting "
+                                "or stopping the stations")
+                        time.sleep(0.05)
+            yield
+        finally:
+            if lock_file is not None:
+                try:
+                    fcntl.flock(lock_file.fileno(), fcntl.LOCK_UN)
+                except Exception:
+                    pass
+                lock_file.close()
+            _START_LOCK.release()
 
     def _wait_for_port(self, port: int, timeout: float = 5.0) -> bool:
         """
