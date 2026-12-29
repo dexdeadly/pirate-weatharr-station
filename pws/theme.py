@@ -574,6 +574,16 @@ def top_for_center(fnt: ImageFont.ImageFont, center_y: float) -> int:
     return int(round(float(center_y) - line_height(fnt) / 2.0))
 
 
+def top_for_caps(fnt: ImageFont.ImageFont, center_y: float) -> int:
+    """
+    Top-left y that puts the middle of this font's capitals (and digits) on
+    ``center_y``. Unlike ``top_for_center`` this ignores the empty space the
+    font reserves for accents and descenders, so mixed sizes truly line up.
+    """
+    _, top, _, bottom = fnt.getbbox("H")
+    return int(round(float(center_y) - (top + bottom) / 2.0))
+
+
 # ---------------------------------------------------------------------------
 # Composite widgets
 # ---------------------------------------------------------------------------

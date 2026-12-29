@@ -46,8 +46,10 @@ backoff added.
 `pws/noaa_radar.py`, `pws/icons_anim.py`, `pws/layers/anim_icons.py`,
 `pws/layers/almanac.py`,
 `pws/layers/header_current.py`, `pws/layers/maps.py`, `pws/surf.py`,
-`pws/space_weather.py`, `pws/night_sky.py`, `pws/music.py`, `pws/lang.py`,
-`pws/layers/panels.py`, `pws/layers/space_weather.py`, `pws/layers/night_sky.py`,
+`pws/space_weather.py`, `pws/cloud_map.py`, `pws/alert_watch.py`,
+`pws/layers/alert_page.py`, `pws/night_sky.py`, `pws/music.py`, `pws/lang.py`,
+`pws/layers/panels.py`, `pws/layers/clouds.py`, `pws/layers/space_images.py`,
+`pws/layers/space_weather.py`, `pws/layers/night_sky.py`,
 `pws/data/major_cities.py` (rewritten in v1.5.0; upstream's `us_cities.csv`
 table it used was removed),
 `pws/layers/surf.py` and `pws/layers/alert_bar.py` were written for this
@@ -83,6 +85,8 @@ independent implementations.
   domain US government work)
 - Space weather and aurora forecasts: [NOAA Space Weather Prediction
   Center](https://www.spaceweather.gov/) (public domain US government work)
+- Cloud cover map: NOAA/NESDIS global geostationary mosaic through
+  [nowCOAST](https://nowcoast.noaa.gov/) (public domain US government work)
 - Astronomical seeing and transparency: [7Timer!](https://www.7timer.info/),
   free to use
 - Sun, moon and planet positions: orbital elements from Paul Schlyter's

@@ -29,9 +29,10 @@ from typing import Callable, Iterable, Optional, Sequence
 from urllib.error import HTTPError, URLError
 from urllib.request import Request, urlopen
 
-from pws import (icons_anim, lang, layout, logrotate, map_tiles, night_sky, noaa_radar, normalize,
+from pws import (cloud_map, icons_anim, lang, layout, logrotate, map_tiles, night_sky, noaa_radar, normalize,
                  regional, space_weather, status, surf, theme)
-from pws.music import CONDITION_FOLDERS, scan_tracks, start_music
+from pws.alert_watch import AlertInterrupter
+from pws.music import CONDITION_FOLDERS, MusicFeeder, scan_tracks, start_music
 from pws.nws_alerts import NWSAlertPoller
 from dataclasses import dataclass
 
@@ -53,7 +54,10 @@ from pws.layers.forecast_text import ForecastTextLayer
 from pws.layers.hourly_graph import HourlyGraphLayer
 from pws.layers.maps import ForecastMapLayer, RegionalLayer
 from pws.layers.radar import RadarLayer
+from pws.layers.alert_page import AlertPageLayer, alert_report
+from pws.layers.clouds import CloudLayer
 from pws.layers.night_sky import NightSkyLayer
+from pws.layers.space_images import SpaceImagesLayer
 from pws.layers.space_weather import SpaceWeatherLayer
 from pws.layers.surf import SurfLayer
 from pws.layers.ticker import TickerLayer
@@ -172,6 +176,9 @@ def _make_datastore(cfg: Config, loc: Location, client: PirateWeatherClient, uni
     )
     seeing = (night_sky.SeeingClient(lat, lon, cfg.user_agent)
               if "night_sky" in cfg.pages else None)
+    clouds = (cloud_map.CloudMap(lat, lon, *_map_size(render_w, render_h, scale), scale,
+                                 cfg.user_agent, tz)
+              if "night_sky" in cfg.pages and abs(lat) <= cloud_map.MAX_LATITUDE else None)
     # RainViewer frames are cached per location (a channel can show several).
     rainviewer = map_tiles.RadarFrameManager()
     rss = _RssTitleCache(cfg.rss_urls, cfg.rss_refresh_sec, cfg.rss_max_items)
@@ -440,6 +447,10 @@ def _make_datastore(cfg: Config, loc: Location, client: PirateWeatherClient, uni
             except Exception as exc:
                 print(f"[sky] report failed: {exc!r}", flush=True)
 
+        if clouds is not None:
+            clouds.poll()
+            data["cloud_new_frames"] = clouds.new_frames
+
         _refresh_regional(now)
         regional_points = list(regional_state.get("current") or [])
         forecast_points = list(regional_state.get("forecast") or [])
@@ -484,8 +495,13 @@ class PageCycler:
 
     def __init__(self, pages: list[dict], interval_sec: float, *,
                  on_location: Optional[Callable[[int], None]] = None,
-                 persistent: Sequence[Layer] = ()):
+                 persistent: Sequence[Layer] = (), alert_layers: Sequence[Layer] = (),
+                 set_alert: Optional[Callable[[dict], None]] = None):
         self.pages = pages
+        self._alert_layers, self._set_alert = list(alert_layers), set_alert
+        self._lock = threading.RLock()
+        self._held = False          # an alert page is up
+        self._deadline = 0.0        # monotonic time of the next page change
         self.interval = max(1.0, float(interval_sec or 1.0))
         self.on_location = on_location
         self.persistent = list(persistent)
@@ -494,7 +510,7 @@ class PageCycler:
         self._index = 0
         self._loc: Optional[int] = None
         seen: dict[int, Layer] = {}
-        for page in pages:
+        for page in [*pages, {"layers": self._alert_layers}]:
             for layer in page.get("layers", []):
                 seen.setdefault(id(layer), layer)
         self._all = list(seen.values())
@@ -502,8 +518,26 @@ class PageCycler:
     def activate(self, index: int) -> None:
         if not self.pages:
             return
-        self._index = index % len(self.pages)
-        entry = self.pages[self._index]
+        with self._lock:
+            self._index = index % len(self.pages)
+            self._deadline = time.monotonic() + self.interval
+            self._show(self.pages[self._index])
+
+    def show_alert(self, location: int, alert: dict) -> None:
+        """Put the alert page up, and keep it until ``release()``."""
+        with self._lock:
+            self._held = True
+            if self._set_alert:
+                self._set_alert(alert)
+            self._show({"layers": self._alert_layers, "loc": location})
+
+    def release(self) -> None:
+        """Back to the page the alert interrupted, for its full time."""
+        with self._lock:
+            self._held = False
+            self.activate(self._index)
+
+    def _show(self, entry: dict) -> None:
         loc = int(entry.get("loc", 0))
         loc_changed = loc != self._loc
         if loc_changed:
@@ -537,8 +571,10 @@ class PageCycler:
             self._thread = None
 
     def _loop(self) -> None:
-        while not self._stop.wait(self.interval):
-            self.activate(self._index + 1)
+        while not self._stop.wait(min(1.0, max(0.02, self._deadline - time.monotonic()))):
+            with self._lock:
+                if not self._held and time.monotonic() >= self._deadline:
+                    self.activate(self._index + 1)
 
 
 # ---------------------------------------------------------------------------
@@ -561,6 +597,16 @@ def _ticker_parts(alerts: list[dict], headlines: list[str],
     if headlines:
         return ("  •  ".join(headlines), lang.tr("NEWS"))
     return (alert_text, lang.tr("WEATHER"))
+
+
+#: Map pages that follow the page they belong to.
+_MAP_PAGES = {"space_weather": ("space_images", "space_charts"), "night_sky": ("cloud_map",)}
+
+
+def _map_size(render_w: int, render_h: int, scale: float) -> tuple[int, int]:
+    """Pixels to request for a full-page map: about the content area."""
+    return (max(200, render_w - int(round(96 * scale))),
+            max(200, render_h - int(round(372 * scale))))
 
 
 def _build_layers(cfg: Config, contexts: Sequence[LocationContext], render_w: int,
@@ -610,8 +656,8 @@ def _build_layers(cfg: Config, contexts: Sequence[LocationContext], render_w: in
 
     # --- persistent header columns 3 & 4 + ticker -----------------------
     columns = layout.header_columns(render_w, s)
-    band_top = s(layout.LABEL_Y) - s(6)
-    band_h = s(layout.HEADER_H) - band_top - s(8)
+    band_top = 0
+    band_h = s(layout.HEADER_H) - s(4, 1)      # clear of the rule along the bottom
 
     col_temp_x, col_temp_w = columns[2]
     header_current = HeaderCurrentLayer(
@@ -763,34 +809,58 @@ def _build_layers(cfg: Config, contexts: Sequence[LocationContext], render_w: in
                      min_interval=20.0, scale=scale)
     ], top=layout.CONTENT_TOP)
 
+    # These repaint only when their data changes, so check often: at start-up
+    # it arrives while the first page is already on screen.
     if space is not None:
-        add_page("space_weather", lang.tr("Space Weather"), lambda b, c: [
+        add_page("space_weather", lang.tr("Space Weather / Ham Conditions"), lambda b, c: [
             SpaceWeatherLayer(x=b[0], y=b[1], w=b[2], h=b[3], get_report=space.report,
-                              min_interval=20.0, scale=scale)
+                              min_interval=2.0, scale=scale)
+        ], top=layout.CONTENT_TOP)
+        add_page("space_images", lang.tr("Aurora and Sun"), lambda b, c: [
+            SpaceImagesLayer(x=b[0], y=b[1], w=b[2], h=b[3], get_report=lambda: space.pictures(
+                                 ("aurora", "AURORA FORECAST"),
+                                 ("sun", "SOLAR ULTRAVIOLET IMAGER")),
+                             min_interval=2.0, scale=scale)
+        ], top=layout.CONTENT_TOP)
+        add_page("space_charts", lang.tr("HF Absorption and Overview"), lambda b, c: [
+            SpaceImagesLayer(x=b[0], y=b[1], w=b[2], h=b[3], get_report=lambda: space.pictures(
+                                 ("absorption", "HF ABSORPTION PREDICTION (D-RAP)"),
+                                 ("overview", "SPACE WEATHER OVERVIEW")),
+                             min_interval=2.0, scale=scale, split=0.65)
         ], top=layout.CONTENT_TOP)
 
     add_page("night_sky", lang.tr("Night Sky"), lambda b, c: [
         NightSkyLayer(x=b[0], y=b[1], w=b[2], h=b[3],
                       get_report=lambda: read("night_sky", {}) or {},
-                      min_interval=20.0, scale=scale)
+                      min_interval=2.0, scale=scale)
+    ], top=layout.CONTENT_TOP)
+
+    add_page("cloud_map", lang.tr("Cloud Cover"), lambda b, c: [
+        CloudLayer(x=b[0], y=b[1], w=b[2], h=b[3], min_interval=0.75,
+                   get_new_frames=lambda c=c: (
+                       lambda fn: fn() if callable(fn) else []
+                   )(c.store.get("cloud_new_frames")),
+                   frame_hold=1, scale=scale)
     ], top=layout.CONTENT_TOP)
 
     # One set of page layers shared by every location (they read from the
-    # active one), except radar, which is built per location.
+    # active one), except the animated maps, which are built per location.
     built: dict = {}
 
     def page_layers(name: str, i: int) -> list[Layer]:
-        key = (name, i) if name == "radar" else name
+        key = (name, i) if name in ("radar", "cloud_map") else name
         if key not in built:
             built[key] = build_page(name, *registered[name], contexts[i])
         return built[key]
 
     for i, context in enumerate(contexts):
-        for name in cfg.pages:
+        for name in [page for listed in cfg.pages for page in (listed, *_MAP_PAGES.get(listed, ()))]:
             if name not in registered:
                 continue
-            if name == "space_weather" and i > 0:
+            if name.startswith("space_") and i > 0:
                 continue        # the same everywhere: once per rotation is enough
+            if name == "cloud_map" and abs(context.loc.lat) > cloud_map.MAX_LATITUDE:
+                continue
             if name == "surf" and not context.loc.has_surf:
                 continue
             pages.append({"name": name, "layers": page_layers(name, i), "loc": i})
@@ -804,8 +874,17 @@ def _build_layers(cfg: Config, contexts: Sequence[LocationContext], render_w: in
         active["i"] = i
         set_active_timezone(contexts[i].tz)
 
+    # Outside the rotation: shown only when a new alert breaks in.
+    on_air: dict = {"alert": None}
+    alert_layers = build_page("alert", lang.tr("Weather Alert"), lambda b, c: [
+        AlertPageLayer(x=b[0], y=b[1], w=b[2], h=b[3], get_report=lambda: alert_report(on_air["alert"]),
+                       min_interval=0.25, scale=scale)
+    ], layout.CONTENT_TOP, contexts[0])
+
     cycler = PageCycler(pages, cfg.page_duration_sec, on_location=on_location,
-                        persistent=[header_current, clock, ticker, alert_bar])
+                        persistent=[header_current, clock, ticker, alert_bar],
+                        alert_layers=alert_layers,
+                        set_alert=lambda alert: on_air.update(alert=alert))
     if pages:
         cycler.activate(0)
     return layers, cycler
@@ -896,24 +975,26 @@ def _find_music_tracks(cfg: Config) -> list[Path]:
 
 
 def _build_music_input(cfg: Config, get_icon: Optional[Callable[[], Optional[str]]] = None,
-                       ) -> tuple[str | None, str | None]:
+                       ) -> tuple[Optional[MusicFeeder], str | None]:
     """
-    Returns ``(music_fifo, music_playlist)`` for the streamer.
+    Returns ``(feeder, music_playlist)``.
 
     Normally a feeder thread decodes every track in the folder, one after
     another in shuffled order, into a pipe that ffmpeg reads as one endless
     audio stream (see pws/music.py). The whole list repeats, reshuffled, each
-    time it finishes. Only on platforms without named pipes does this fall
-    back to a concat playlist of the whole folder.
+    time it finishes. It also plays the weather alert sound, so it runs
+    without music too unless alerts may not interrupt. Only on platforms
+    without named pipes does this fall back to a concat playlist of the folder.
     """
     tracks = _find_music_tracks(cfg)
-    if not tracks:
+    if not tracks and cfg.alert_interrupt == "off":
         return None, None
-    fifo = start_music(Path(cfg.music_dir).expanduser(),
-                       get_icon=get_icon if cfg.weather_music else None)
-    if fifo:
-        return fifo, None
-    return None, _write_concat_playlist(tracks)
+    feeder = start_music(Path(cfg.music_dir or ".").expanduser(),
+                         get_icon=get_icon if cfg.weather_music else None,
+                         volume=cfg.music_volume if cfg.music_dir else 0.0)
+    if feeder:
+        return feeder, None
+    return None, _write_concat_playlist(tracks) if tracks else None
 
 
 def _write_concat_playlist(tracks: list[Path]) -> str | None:
@@ -1025,12 +1106,13 @@ def main(argv: Optional[list[str]] = None) -> int:
             first_icon = normalize.build_current(contexts[0].client.forecast(), units, "")["icon"]
         except Exception:
             pass
-    music_fifo, music_playlist = _build_music_input(cfg, current_icon)
+    feeder, music_playlist = _build_music_input(cfg, current_icon)
     streamer = FFMPEGStreamer(
         width=output_w, height=output_h, fps=cfg.output_fps,
         out_url=cfg.out_url, out_width=output_w, out_height=output_h,
-        music_fifo=music_fifo, music_playlist=music_playlist,
-        music_volume=cfg.music_volume,
+        music_fifo=str(feeder.fifo_path) if feeder else None, music_playlist=music_playlist,
+        # The feeder sets its own volume, so alerts aren't turned down too.
+        music_volume=1.0 if feeder else cfg.music_volume,
         video_encoder="auto", encoder_preset="veryfast",
         vb_kbps=cfg.video_kbps, ab_kbps=128,
         gop_seconds=1.0, srt_latency_ms=120, udp_pkt_size=1316,
@@ -1050,7 +1132,8 @@ def main(argv: Optional[list[str]] = None) -> int:
         status.status_path(Path(__file__).resolve().parents[1], station) if station else None)
     space = None
     if "space_weather" in cfg.pages:
-        space = space_weather.SpaceWeatherClient(cfg.user_agent)
+        space = space_weather.SpaceWeatherClient(
+            cfg.user_agent, southern=contexts[0].loc.lat < 0)
         space.start()
     aurora = night_sky.AuroraClient(cfg.user_agent) if "night_sky" in cfg.pages else None
     for context in contexts:
@@ -1064,6 +1147,17 @@ def main(argv: Optional[list[str]] = None) -> int:
     scheduler = Scheduler(layers=layers, cfr_hz=cfg.output_fps)
     cycler.start()
 
+    def alert_source(context: LocationContext) -> tuple[str, Optional[list[dict]]]:
+        fresh = context.poller.alerts()
+        return ("nws", fresh) if fresh is not None else ("forecast", context.store.get("alerts"))
+
+    interrupter = AlertInterrupter(
+        [lambda c=c: alert_source(c) for c in contexts],
+        show=cycler.show_alert, release=cycler.release,
+        sound=feeder.interrupt if feeder else None,
+        seconds=cfg.alert_seconds, mode=cfg.alert_interrupt)
+    interrupter.start()
+
     def on_present(frame: bytes) -> None:
         try:
             streamer.send(frame)
@@ -1076,7 +1170,7 @@ def main(argv: Optional[list[str]] = None) -> int:
     except KeyboardInterrupt:
         pass
     finally:
-        shutdowns = [cycler.stop, streamer.stop]
+        shutdowns = [interrupter.stop, cycler.stop, streamer.stop]
         if space is not None:
             shutdowns.append(space.stop)
         for context in contexts:

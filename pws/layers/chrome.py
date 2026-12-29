@@ -99,57 +99,60 @@ class ChromeLayer(Layer):
 
     def _draw_identity(self, surface, draw, x: int, w: int) -> None:
         """
-        Logo mark + PWS lockup, station name, and location.
+        Logo mark beside three lines on the shared header rows: the full
+        name, PWS, and the location.
 
-        The logo carries the Pirate Weather branding, so the separate
-        "powered by" chip that used to sit here would be redundant; provider
-        attribution is now the mark itself.
+        The logo carries the Pirate Weather branding, so provider attribution
+        is the mark itself.
         """
         cursor_x = x
-        mark_h = self.s(78, 1)
-        mark = theme.logo(mark_h)
+        top, bottom = self.s(layout.BAND_TOP), self.s(layout.BAND_BOTTOM)
+        mark = theme.logo(max(1, bottom - top))
         if mark is not None:
-            surface.alpha_composite(mark, dest=(cursor_x, self.s(20)))
+            surface.alpha_composite(mark, dest=(cursor_x, top))
             # Hairline keyline so the artwork reads as a deliberate tile
             # against the header gradient.
             draw.rectangle(
-                (cursor_x, self.s(20), cursor_x + mark.width - 1,
-                 self.s(20) + mark_h - 1),
+                (cursor_x, top, cursor_x + mark.width - 1, top + mark.height - 1),
                 outline=theme.with_alpha(theme.CARD_BORDER_STRONG, 120),
                 width=self.s(2, 1),
             )
             cursor_x += mark.width + self.s(18)
         else:
             # No logo bundled: fall back to the original accent bar.
-            theme.accent_rule(draw, cursor_x, self.s(28), self.s(8), self.s(58, 1))
+            theme.accent_rule(draw, cursor_x, top, self.s(8), bottom - top)
             cursor_x += self.s(24)
+        room = (x + w) - cursor_x
 
-        title_font = theme.font(self.s(50, 14), "black")
-        draw.text((cursor_x, self.s(24)), self.title, font=title_font, fill=theme.TEXT)
+        def row(text: str, center: int, styles, fill) -> None:
+            if text:
+                text, fnt, tracking = theme.fit_tracked(draw, text.upper(), room, styles)
+                theme.tracked_text(draw, (cursor_x, theme.top_for_caps(fnt, self.s(center))),
+                                   text, fnt, fill=fill, tracking=tracking)
 
-        if self.wordmark:
-            # Fit the wordmark into whatever space the lockup leaves.
-            mark_y = self.s(24) + theme.line_height(title_font) - self.s(4)
-            available = (x + w) - cursor_x
-            text = lang.tr(self.wordmark).upper()
-            for size, track in ((17, 2), (16, 1), (14, 1), (13, 1)):
-                mark_font = theme.font(self.s(size, 8), "semibold")
-                tracking = self.s(track, 1)
-                if theme.tracked_width(draw, text, mark_font, tracking) <= available:
-                    theme.tracked_text(draw, (cursor_x, mark_y), text, mark_font,
-                                       fill=theme.TEXT_DIM, tracking=tracking)
-                    break
-
-        loc_font = theme.font(self.s(27, 11), "medium")
-        theme.label(draw, (x, self.s(114)), self.location, loc_font,
-                    fill=theme.TEXT_MUTED, tracking=self.s(3, 1))
+        styles = [(theme.font(self.s(size, 8), "semibold"), self.s(track, 1))
+                  for size, track in ((layout.LABEL_SIZE, 2), (17, 1), (15, 1), (13, 0))]
+        wordmark = lang.tr(self.wordmark)
+        if theme.tracked_width(draw, wordmark.upper(), *styles[-1]) > room:
+            wordmark = self.wordmark        # the plain name beats a translation cut short
+        row(wordmark, layout.ROW_LABEL, styles, theme.TEXT_DIM)
+        title_font = theme.font(self.s(layout.MAIN_SIZE, 17), "black")
+        # Big letters carry blank space on their left; take it back so the
+        # three lines share one left edge.
+        draw.text((cursor_x - title_font.getbbox(self.title)[0],
+                   theme.top_for_caps(title_font, self.s(layout.ROW_MAIN))),
+                  self.title, font=title_font, fill=theme.TEXT)
+        row(self.location, layout.ROW_DETAIL,
+            [(theme.font(self.s(size, 8), "medium"), self.s(2, 1)) for size in layout.DETAIL_SIZES],
+            theme.TEXT_MUTED)
 
     # -- column 2: page title ---------------------------------------------
 
     def _draw_page_title(self, draw, x: int, w: int) -> None:
         cx = x + w // 2
-        label_font = theme.font(self.s(18, 8), "semibold")
-        theme.tracked_center(draw, cx, self.s(layout.LABEL_Y), lang.tr("NOW SHOWING"),
+        label_font = theme.font(self.s(layout.LABEL_SIZE, 8), "semibold")
+        theme.tracked_center(draw, cx, theme.top_for_caps(label_font, self.s(layout.ROW_LABEL)),
+                             lang.tr("NOW SHOWING"),
                              label_font, fill=theme.TEXT_DIM, tracking=self.s(3, 1))
         if not self.page_title:
             return
@@ -160,13 +163,23 @@ class ChromeLayer(Layer):
             font = theme.font(self.s(size, 12), "bold")
             tracking = self.s(3, 1)
             if theme.tracked_width(draw, text, font, tracking) <= w:
-                theme.tracked_center(draw, cx, self.s(layout.BODY_Y), text, font,
+                theme.tracked_center(draw, cx, theme.top_for_caps(font, self.s(layout.ROW_MAIN)),
+                                     text, font,
                                      fill=theme.TEXT, tracking=tracking)
                 return
 
-        font = theme.font(self.s(28, 11), "bold")
-        y = self.s(layout.BODY_Y)
-        for line in theme.wrap(draw, text, font, w, max_lines=2):
-            theme.tracked_center(draw, cx, y, line, font, fill=theme.TEXT,
-                                 tracking=self.s(2, 1))
-            y += theme.line_height(font) + self.s(4)
+        # Two lines: the first on the main row like any other title, split
+        # where the halves are closest in width.
+        tracking = self.s(2, 1)
+        words = text.split()
+        halves = [(" ".join(words[:i]), " ".join(words[i:])) for i in range(1, len(words))
+                  if words[i] != "/"] or [(text,)]
+        lines = min(halves, key=lambda pair: max(
+            theme.tracked_width(draw, line, font, tracking) for line in pair))
+        y = self.s(layout.ROW_MAIN)
+        for line in lines:
+            line, fnt, track = theme.fit_tracked(
+                draw, line, w, [(theme.font(self.s(size, 11), "bold"), tracking) for size in (28, 25, 22, 19)])
+            theme.tracked_center(draw, cx, theme.top_for_caps(fnt, y), line, fnt,
+                                 fill=theme.TEXT, tracking=track)
+            y += self.s(38)

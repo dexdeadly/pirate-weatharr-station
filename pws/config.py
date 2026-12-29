@@ -115,6 +115,8 @@ class Config:
     music_fifo: str | None
     music_volume: float
     weather_music: bool
+    alert_interrupt: str
+    alert_seconds: float
     user_agent: str
 
     # Surf report (optional; blank lat/lon hides the page)
@@ -195,6 +197,10 @@ def parse_args(argv: list[str] | None = None) -> Config:
                       help="Background music gain, 0.0 silences it")
     data.add_argument("--weather-music", action="store_true",
                       help="WeatherAware Music: match the music to current conditions")
+    data.add_argument("--alert-interrupt", choices=("all", "warnings", "off"), default="all",
+                      help="Which new weather alerts break into the channel with a sound and a page")
+    data.add_argument("--alert-seconds", type=float, default=30.0,
+                      help="How long a new alert's page stays up")
     # Identifies the app (and where to reach its maintainer) to the free
     # services it uses - OpenStreetMap and the NWS both require this.
     data.add_argument("--user-agent", type=str,
@@ -253,6 +259,8 @@ def parse_args(argv: list[str] | None = None) -> Config:
         music_fifo=args.music_fifo,
         music_volume=max(0.0, min(1.0, args.music_volume)),
         weather_music=args.weather_music,
+        alert_interrupt=args.alert_interrupt,
+        alert_seconds=max(10.0, min(120.0, args.alert_seconds)),
         user_agent=args.user_agent,
         surf_lat=args.surf_lat if args.surf_lon is not None else None,
         surf_lon=args.surf_lon if args.surf_lat is not None else None,

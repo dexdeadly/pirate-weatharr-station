@@ -18,6 +18,10 @@ subfolder. With WeatherAware Music on, tracks come from the subfolder for the
 current conditions instead (``rain``, ``snow``, ...), falling back to the
 generic ones when that has none, and a change in the weather fades the current
 track out.
+
+The same pipe carries the weather alert sound: ``interrupt()`` stops the music
+mid-track, plays the sound, stays silent, then picks the track up again. So
+the feeder runs, silently, even on a channel with no music.
 """
 from __future__ import annotations
 
@@ -46,6 +50,8 @@ _LEAD = 2.0
 #: passing shower or a forecast wavering between two states doesn't cut tracks.
 _SETTLE_SEC = 300.0
 _FADE_SEC = 3.0
+#: Fade-in when the music returns after an alert.
+_RESUME_SEC = 1.5
 
 #: normalize.icon_key() value -> music subfolder.
 CONDITION_FOLDERS = {
@@ -54,6 +60,26 @@ CONDITION_FOLDERS = {
     "rain": "rain", "thunderstorm": "thunderstorm", "snow": "snow",
     "fog": "fog", "wind": "wind",
 }
+
+
+def alert_sound(sample_rate: int = 48000) -> bytes:
+    """
+    The alert chime as stereo s16le: three quick rising pairs of bell notes.
+    Deliberately nothing like the EAS, NOAA Weather Radio or phone alert
+    tones, which are illegal to use for anything but a real activation.
+    """
+    out = np.zeros(int(sample_rate * 3.4))
+    for i in range(3):
+        for offset, pitch in ((0.0, 587.33), (0.22, 783.99)):
+            t = np.arange(int(sample_rate * 1.1)) / sample_rate
+            note = sum(level * np.sin(2 * np.pi * pitch * n * t) * np.exp(-t * decay)
+                       for n, level, decay in ((1, 1.0, 4.0), (2, 0.45, 6.0), (3, 0.2, 9.0)))
+            note *= np.minimum(1.0, t / 0.005)      # no click at the start
+            at = int(sample_rate * (i * 0.85 + offset))
+            out[at:at + len(note)] += note[:len(out) - at]
+    out *= np.minimum(1.0, np.arange(len(out))[::-1] / (sample_rate * 0.05))
+    mono = (out / np.abs(out).max() * 0.6 * 32767).astype("<i2")
+    return np.repeat(mono, 2).tobytes()
 
 
 def _audio_files(directory: Path) -> list[Path]:
@@ -82,8 +108,16 @@ def scan_tracks(directory: Path, condition: Optional[str] = None) -> list[Path]:
 
 class MusicFeeder:
     def __init__(self, directory: Path, fifo_path: Path, sample_rate: int = 48000,
-                 get_icon: Optional[Callable[[], Optional[str]]] = None):
+                 get_icon: Optional[Callable[[], Optional[str]]] = None, volume: float = 1.0):
         self.directory = directory
+        # Applied here rather than by the streaming ffmpeg, so the alert sound
+        # is as loud on a quiet channel as on any other. 0 = no music at all.
+        self.volume = max(0.0, min(1.0, float(volume)))
+        self._sound = alert_sound(int(sample_rate))
+        self._sound_due = threading.Event()
+        self._quiet_until = 0.0     # monotonic time music may be heard again
+        self._fade_in = 0           # bytes of fade-in left after an interruption
+        self._reported_empty = False
         # WeatherAware Music: returns the current condition's icon key, or
         # None while unknown. Not given = generic music only.
         self.get_icon = get_icon
@@ -124,6 +158,48 @@ class MusicFeeder:
             self.fifo_path.unlink()
         except OSError:
             pass
+
+    # ----------------------------------------------------------- alert sound
+
+    def interrupt(self, seconds: float) -> float:
+        """
+        Stop the music, play the alert sound, and keep quiet until ``seconds``
+        after it starts. Returns how long until viewers hear it: the audio
+        already in the pipe plays out first.
+        """
+        ahead = self._bytes_sent / self._bytes_per_sec - (time.monotonic() - self._clock_start)
+        delay = max(0.0, min(_LEAD + 0.5, ahead))
+        self._quiet_until = time.monotonic() + delay + float(seconds)
+        self._sound_due.set()
+        return delay
+
+    def _interlude(self, fd: int) -> None:
+        """If an alert is due, write its sound and the silence after it."""
+        if not self._sound_due.is_set():
+            return
+        while not self._stop.is_set():
+            if self._sound_due.is_set():
+                self._sound_due.clear()
+                sound = self._sound
+                for at in range(0, len(sound), _CHUNK):
+                    self._write(fd, sound[at:at + _CHUNK].ljust(_CHUNK, b"\0"))
+            ahead = self._bytes_sent / self._bytes_per_sec - (time.monotonic() - self._clock_start)
+            if time.monotonic() + ahead >= self._quiet_until:
+                break
+            self._write(fd, bytes(_CHUNK))
+        self._fade_in = int(_RESUME_SEC * self._bytes_per_sec)
+
+    def _write(self, fd: int, data: bytes) -> None:
+        self._pace()
+        os.write(fd, data)
+        self._bytes_sent += len(data)
+
+    def _music_gain(self) -> float:
+        """Volume for the next chunk, rising again after an interruption."""
+        if self._fade_in <= 0:
+            return self.volume
+        self._fade_in -= _CHUNK
+        return self.volume * (1.0 - self._fade_in / (_RESUME_SEC * self._bytes_per_sec))
 
     # --------------------------------------------------------------- playback
 
@@ -166,12 +242,15 @@ class MusicFeeder:
                 fd = self._open_writer()
                 if fd is None:
                     return
-            tracks = self._next_pass()
+            tracks = self._next_pass() if self.volume > 0 else []
             if not tracks:
-                print(f"[music] no audio files left in {self.directory}; "
-                      f"checking again in 30s", flush=True)
+                if self.volume > 0 and not self._reported_empty:
+                    self._reported_empty = True
+                    print(f"[music] no audio files in {self.directory}; "
+                          f"checking again every 30s", flush=True)
                 fd = self._silence(30, fd)
                 continue
+            self._reported_empty = False
             played_any = False
             for track in tracks:
                 if self._stop.is_set() or self._follow_weather():
@@ -239,17 +318,18 @@ class MusicFeeder:
                     break
                 pending += data
                 while len(pending) >= _CHUNK and fade < fade_len:
-                    self._pace()
+                    self._interlude(fd)
                     chunk = pending[:_CHUNK]
                     if not self._changed and time.monotonic() >= next_check:
                         next_check = time.monotonic() + 5.0
                         self._changed = self._follow_weather()
+                    gain = self._music_gain()
                     if self._changed:
-                        gain = 1.0 - fade / fade_len
-                        chunk = (np.frombuffer(chunk, "<i2") * gain).astype("<i2").tobytes()
+                        gain *= 1.0 - fade / fade_len
                         fade += _CHUNK
-                    os.write(fd, chunk)
-                    self._bytes_sent += _CHUNK
+                    if gain != 1.0:
+                        chunk = (np.frombuffer(chunk, "<i2") * gain).astype("<i2").tobytes()
+                    self._write(fd, chunk)
                     pending = pending[_CHUNK:]
                     wrote += _CHUNK
                 if fade >= fade_len:
@@ -257,9 +337,8 @@ class MusicFeeder:
             # Flush the tail, trimmed to whole stereo frames.
             tail = 0 if self._changed else len(pending) - (len(pending) % 4)
             if tail:
-                self._pace()
-                os.write(fd, pending[:tail])
-                self._bytes_sent += tail
+                chunk = np.frombuffer(pending[:tail], "<i2") * self._music_gain()
+                self._write(fd, chunk.astype("<i2").tobytes())
                 wrote += tail
         except (BrokenPipeError, OSError) as exc:
             if isinstance(exc, BrokenPipeError) or getattr(exc, "errno", None) == errno.EPIPE:
@@ -295,9 +374,8 @@ class MusicFeeder:
             for _ in range(int(seconds * self._bytes_per_sec) // _CHUNK):
                 if self._stop.is_set():
                     break
-                self._pace()
-                os.write(fd, chunk)
-                self._bytes_sent += _CHUNK
+                self._interlude(fd)
+                self._write(fd, chunk)
         except OSError:
             try:
                 os.close(fd)
@@ -330,17 +408,18 @@ class MusicFeeder:
 
 
 def start_music(directory: Path, sample_rate: int = 48000,
-                get_icon: Optional[Callable[[], Optional[str]]] = None) -> str | None:
-    """Create the pipe, start the feeder and return the pipe path (or None)."""
+                get_icon: Optional[Callable[[], Optional[str]]] = None,
+                volume: float = 1.0) -> MusicFeeder | None:
+    """Create the pipe and start its feeder; None where pipes don't exist."""
     if not hasattr(os, "mkfifo"):
         return None
     key = os.environ.get("PWS_PLUGIN_KEY", "pws")
     station = os.environ.get("PWS_STATION_INDEX", "1")
     fifo = Path(tempfile.gettempdir()) / f"{key}_station{station}_{os.getpid()}_music.pcm"
-    feeder = MusicFeeder(directory, fifo, sample_rate, get_icon)
+    feeder = MusicFeeder(directory, fifo, sample_rate, get_icon, volume)
     try:
         feeder.start()
     except OSError as exc:
         print(f"[music] could not create music pipe {fifo}: {exc}", flush=True)
         return None
-    return str(fifo)
+    return feeder

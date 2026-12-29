@@ -14,7 +14,7 @@ graphics and animated icons. See [NOTICE.md](NOTICE.md) for what is reused.
 
 ## Pages
 
-The channel cycles through up to eleven pages, 14 seconds each by default. The
+The channel cycles through up to fourteen pages, 14 seconds each by default. The
 **Pages and Order** setting chooses which pages appear and in what order (the
 names are in brackets below), and **Seconds Per Page** sets the dwell time:
 
@@ -29,8 +29,8 @@ names are in brackets below), and **Seconds Per Page** sets the dwell time:
 | Extended Forecast (`forecast_text`) | Narrative panels for today and tomorrow with an eight-value stat grid, feels-like, accumulation, visibility and moon phase |
 | Surf Report (`surf`) | Only when a surf spot is set. Estimated surf height and rating, primary/secondary swell, wind, water temperature, next tides and a 5-day wave outlook. See [Surf report](#surf-report) |
 | Almanac (`almanac`) | Sunrise/sunset, dawn/dusk, a phase-accurate moon icon, UV, ozone, accumulations, fire index |
-| Space Weather (`space_weather`) | Off by default. For ham radio operators: solar flux, A/K index, X-ray flux, solar wind, NOAA R/S/G scales, estimated HF band conditions. See [Space weather](#space-weather) |
-| Night Sky (`night_sky`) | Off by default. Stargazing rating, dark hours, seeing, moon, visible planets, aurora chance, next meteor shower. See [Night sky](#night-sky) |
+| Space Weather / Ham Conditions (`space_weather`) | Off by default. Three pages for ham radio operators: solar flux, A/K index, X-ray flux, solar wind, NOAA R/S/G scales, estimated HF band conditions; then the aurora forecast and the Sun in ultraviolet; then HF absorption and the space weather overview. See [Space weather](#space-weather) |
+| Night Sky (`night_sky`) | Off by default. Stargazing rating, dark hours, seeing, moon, visible planets, aurora chance, next meteor shower; then a satellite cloud cover map. See [Night sky](#night-sky) |
 
 ### Header
 
@@ -76,11 +76,35 @@ several alerts active the bar rotates through them, most serious first, about
 the weekday ("until Fri 7:00 PM").
 
 **Alert source.** For US locations PWS polls the National Weather Service's
-alerts API directly every 60 seconds (free, no API key, no Pirate Weather
+alerts API directly every 30 seconds (free, no API key, no Pirate Weather
 quota), so a new warning reaches the screen within about a minute instead of
 waiting for the next forecast refresh — which with three stations could be 30
 minutes. Outside the US, or if the NWS can't be reached for five minutes, the
 bar falls back to the alerts carried in the Pirate Weather forecast.
+
+### New alert interruptions
+
+When a new alert is issued, the music stops, an alert sound plays, and a full
+page about the alert appears: what, where, until when and what to do. After 30
+seconds the channel goes back to the page it was on, the music resumes where it
+stopped, and the alert stays in the alert bar.
+
+- **What counts as new.** The NWS re-issues a warning every few minutes as it
+  develops. Those updates refresh the alert bar but don't interrupt again; a
+  second, separate warning does.
+- **Several at once** share one sound, then get a page each, most serious
+  first, up to three.
+- **Restarting the channel** doesn't replay alerts already in force, except
+  ones issued in the last 10 minutes.
+- **The sound** plays at the same level whatever the music volume, including 0.
+  It is a chime made for PWS, not an EAS, NOAA Weather Radio or phone alert
+  tone; using those outside a real activation is illegal in the US.
+- **Outside the US** alerts come with the forecast, so a new one is noticed at
+  the next forecast refresh rather than within 30 seconds.
+
+Set **Weather Alert Interruptions** to warnings and emergencies only, or off,
+and **Alert Page Seconds** to change how long the page stays. PWS is not a
+substitute for a weather radio or phone alerts.
 
 ### High and low
 
@@ -277,8 +301,10 @@ same forecast response, so there are no fields for them.
 | Radar Source | no | NOAA (US only, default), RainViewer (worldwide), Auto, or Off |
 | Background Music Volume | no | 0–100. 0 disables. Default 50 |
 | WeatherAware Music | no | Off by default. Plays music matching the current weather instead of the generic folder. See [WeatherAware Music](#weatheraware-music) |
-| Space Weather Page (Ham Radio) | no | Off by default. Adds the page, and storm and blackout alerts to the ticker |
-| Night Sky Page (Astronomy) | no | Off by default. Adds the page for each location |
+| Weather Alert Interruptions | no | Every new alert (default), warnings and emergencies only, or off. See [New alert interruptions](#new-alert-interruptions) |
+| Alert Page Seconds | no | How long a new alert stays full screen, 10–120. Default 30 |
+| Space Weather / Ham Conditions Pages | no | Off by default. Adds the three pages, and storm and blackout alerts to the ticker |
+| Night Sky Pages (Astronomy) | no | Off by default. Adds the page and its cloud cover map for each location |
 | Resolution | no | 4K, 1080p, 720p or 480p. Default 1080p |
 | Video Bitrate | no | kbps. Default 3500 |
 | Surf Spot Coordinates (per station) | no | `lat, lon` of a surf break, separate from the forecast location. Adds the Surf Report page; blank hides it |
@@ -375,13 +401,23 @@ says so instead of showing empty panels.
 
 ## Space weather
 
-Turn on **Space Weather Page (Ham Radio)** for the figures on NOAA's
+Turn on **Space Weather / Ham Conditions Pages** for the figures on NOAA's
 [radio communications dashboard](https://www.spaceweather.gov/communities/radio-communications):
 solar flux, A index, planetary K index with the last 48 hours, X-ray flux,
 solar wind speed and Bz, and the R (radio blackout), S (radiation) and G
 (geomagnetic storm) scales now and for the next 24 hours. It comes from NOAA's
 public feeds every few minutes and uses no Pirate Weather calls. The data is
-the same worldwide, so a shared channel shows the page once per rotation.
+the same worldwide, so a shared channel shows the pages once per rotation.
+
+Two pages of NOAA's own pictures follow it:
+
+- **Aurora and Sun**: the OVATION aurora forecast (southern hemisphere if the
+  channel's first location is there) and the Sun in extreme ultraviolet from
+  the GOES satellite's SUVI camera.
+- **HF Absorption and Overview**: the D-RAP map of the highest frequency losing
+  1 dB or more, and three days of X-ray, proton and geomagnetic activity.
+
+The words inside these pictures are NOAA's, in English and UTC.
 
 Geomagnetic storm watches, warnings and alerts (G1 and up) and HF radio
 blackouts (R2 and up) also join the ticker while in force, after any weather
@@ -394,7 +430,7 @@ paths. It knows nothing about your antenna, path or local noise.
 
 ## Night sky
 
-Turn on **Night Sky Page (Astronomy)** for each location's stargazing outlook.
+Turn on **Night Sky Pages (Astronomy)** for each location's stargazing outlook.
 Sun, moon and planet positions are calculated on your server. Cloud cover comes
 from the forecast already fetched, seeing and transparency from
 [7Timer!](https://www.7timer.info/), and aurora chance from NOAA's OVATION
@@ -408,6 +444,13 @@ the page carries on.
 - **Planets** are those at least 10° up while the sky is dark enough, with when
   and which way to look.
 - **Aurora chance** is for aurora directly overhead in the next hour or so.
+
+A **Cloud Cover** map follows: the last eight hourly infrared satellite frames
+around the location, from NOAA's worldwide mosaic. The newest is usually one to
+three hours old. Whiter means higher, colder cloud. Infrared sees temperature,
+so low cloud and fog may not show, and very cold ground can look like thin
+cloud. The mosaic ends near 72° north and south, so locations beyond 70° don't
+get this page.
 
 ## Background music
 

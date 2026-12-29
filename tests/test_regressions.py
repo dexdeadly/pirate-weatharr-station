@@ -22,10 +22,10 @@ def spanish():
 
 def test_music_input_is_wired_up(tmp_path, monkeypatch):
     (tmp_path / "a.mp3").write_bytes(b"x")
-    monkeypatch.setattr(main, "start_music", lambda directory, get_icon=None: "/tmp/fifo")
+    monkeypatch.setattr(main, "start_music", lambda directory, get_icon=None, volume=1.0: ("feeder", volume))
     cfg = type("Cfg", (), {"music_volume": 0.5, "music_dir": str(tmp_path),
-                         "weather_music": False})
-    assert main._build_music_input(cfg) == ("/tmp/fifo", None)
+                         "weather_music": False, "alert_interrupt": "all"})
+    assert main._build_music_input(cfg) == (("feeder", cfg.music_volume), None)
 
 
 def test_network_errors_never_contain_the_api_key(monkeypatch):

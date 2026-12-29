@@ -33,21 +33,30 @@ def alert_bar_y(s: Callable[..., int]) -> int:
     gap = s(CONTENT_TOP) - header - s(ALERT_BAR_H, 1)
     return header + max(0, gap) // 2
 
-#: Vertical rhythm shared by every column.
-LABEL_Y = 40      # small caps column label
-BODY_Y = 66       # start of the column's main content
-BAND_TOP = 30     # divider top
-BAND_BOTTOM = 166  # divider bottom
+#: The three rows every header column sits on. Each is the y of the middle of
+#: its capitals and digits (see theme.top_for_caps), so type of any size lines
+#: up. The rows are evenly spaced and centred in the band.
+ROW_LABEL = 37    # small caps column label
+ROW_MAIN = 85     # title, temperature, time
+ROW_DETAIL = 135  # location, conditions, date
+#: Top of the label row's letters to the bottom of the detail row's: the
+#: logo and the dividers span exactly this.
+BAND_TOP = 30
+BAND_BOTTOM = 143
 
-_PAD_LEFT = 56
+#: Same type for the same row in every column.
+LABEL_SIZE = 18
+MAIN_SIZE = 62
+DETAIL_SIZES = (22, 20, 18, 16, 14)   # largest that fits
+
+_PAD_LEFT = 48
 _PAD_RIGHT = 48
 _GAP = 36
 
 #: Relative widths: identity, page title, currently, local time.
 #: Equal quarters, so the band reads as an even four-up grid. Content is
-#: centred inside columns 2 and 3; column 1 stays flush to the left page
-#: margin and column 4 flush to the right, keeping the outer edges aligned
-#: with the content cards below.
+#: centred in columns 2 to 4; column 1 starts flush with the left edge of the
+#: content cards below.
 _WEIGHTS = (0.25, 0.25, 0.25, 0.25)
 
 

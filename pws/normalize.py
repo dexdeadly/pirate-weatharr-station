@@ -792,6 +792,7 @@ def build_alerts(payload: dict) -> list[dict]:
                 "regions": region_text,
                 "expires": until_label(item.get("expires")),
                 "description": str(item.get("description") or "").strip(),
+                "sent": _num(item.get("time")),
             }
         )
     # Most serious first, so the alert bar leads with what matters.

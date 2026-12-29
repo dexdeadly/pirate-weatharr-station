@@ -339,26 +339,52 @@ _SHARED_FIELDS: list[dict[str, Any]] = [
         ),
     },
     {
+        "id": "alert_interrupt",
+        "label": "Weather Alert Interruptions",
+        "type": "select",
+        "default": "all",
+        "options": [
+            {"value": "all", "label": "Every new alert"},
+            {"value": "warnings", "label": "Warnings and emergencies only"},
+            {"value": "off", "label": "Off"},
+        ],
+        "help_text": (
+            "When a new weather alert is issued, stop the music, play an "
+            "alert sound and show the alert full screen, then go back to the "
+            "channel. Updates to an alert already shown don't interrupt "
+            "again. The sound plays even with the music volume at 0."
+        ),
+    },
+    {
+        "id": "alert_seconds",
+        "label": "Alert Page Seconds",
+        "type": "number",
+        "default": 30,
+        "help_text": "How long each new alert stays full screen, 10 to 120 seconds.",
+    },
+    {
         "id": "space_weather",
-        "label": "Space Weather Page (Ham Radio)",
+        "label": "Space Weather / Ham Conditions Pages",
         "type": "boolean",
         "default": False,
         "help_text": (
-            "Adds a page for radio operators: solar flux, A and K index, X-ray "
+            "Adds three pages for radio operators. Conditions: solar flux, A and K index, X-ray "
             "flux, solar wind, NOAA R/S/G scales and estimated HF band "
-            "conditions. Geomagnetic storm and radio blackout alerts join the "
+            "conditions. Maps: aurora forecast with the Sun in ultraviolet, then "
+            "HF absorption with the space weather overview. Geomagnetic "
+            "storm and radio blackout alerts join the "
             "ticker. Data from NOAA SWPC; uses no Pirate Weather calls."
         ),
     },
     {
         "id": "night_sky",
-        "label": "Night Sky Page (Astronomy)",
+        "label": "Night Sky Pages (Astronomy)",
         "type": "boolean",
         "default": False,
         "help_text": (
             "Adds a stargazing page for each location: tonight's rating, dark "
             "hours, seeing, moon, visible planets, aurora chance and the next "
-            "meteor shower. Uses no extra Pirate Weather calls."
+            "meteor shower. An animated satellite cloud map follows it. Uses no extra Pirate Weather calls."
         ),
     },
     {
@@ -539,7 +565,7 @@ def _build_fields() -> list[dict[str, Any]]:
 
 class Plugin:
     name = "PWS - Pirate Weather Station"
-    version = "1.7.0"
+    version = "1.8.0"
     description = (
         "TV-style weather channels powered by the Pirate Weather API. Runs up "
         "to three stations, each with its own location and Dispatcharr channel."
@@ -1371,6 +1397,8 @@ class Plugin:
             "radar_source": settings.get("radar_source") or "noaa",
             "music_volume": round(self._music_volume(settings), 2),
             "weather_music": self._truthy(settings.get("weather_music")),
+            "alert_interrupt": self._alert_interrupt(settings),
+            "alert_seconds": self._alert_seconds(settings),
             "data_interval": int(data_interval),
             "regional_interval": int(regional_interval),
             "rss": self._sanitize_rss_urls(settings.get("rss_urls") or ""),
@@ -1686,6 +1714,19 @@ class Plugin:
         return value if value in ("auto", "12", "24") else "auto"
 
     @staticmethod
+    def _alert_interrupt(settings: Dict[str, Any]) -> str:
+        value = str(settings.get("alert_interrupt") or "all").strip().lower()
+        return value if value in ("all", "warnings", "off") else "all"
+
+    @staticmethod
+    def _alert_seconds(settings: Dict[str, Any]) -> int:
+        try:
+            value = settings.get("alert_seconds")
+            return 30 if value in (None, "") else max(10, min(120, int(float(value))))
+        except (TypeError, ValueError, OverflowError):
+            return 30
+
+    @staticmethod
     def _music_volume(settings: Dict[str, Any]) -> float:
         """UI percentage (0-100) to an ffmpeg gain (0.0-1.0)."""
         try:
@@ -1907,6 +1948,8 @@ class Plugin:
             "--page-seconds", str(self._page_seconds(settings)),
             "--radar-source", (settings.get("radar_source") or "noaa"),
             "--music-volume", f"{self._music_volume(settings):.2f}",
+            "--alert-interrupt", self._alert_interrupt(settings),
+            "--alert-seconds", str(self._alert_seconds(settings)),
             "--data-interval-sec", str(int(data_interval)),
             "--regional-interval-sec", str(int(regional_interval)),
             "--output-fps", str(encoding["fps"]),

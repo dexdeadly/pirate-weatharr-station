@@ -59,13 +59,13 @@ class ClockLayer(Layer):
         cx = w // 2
 
         # Column label, on the shared baseline.
-        label_font = theme.font(self.s(18, 8), "semibold")
-        theme.tracked_center(draw, cx, self.s(layout.LABEL_Y) - self.bounds[1],
+        label_font = theme.font(self.s(layout.LABEL_SIZE, 8), "semibold")
+        theme.tracked_center(draw, cx, theme.top_for_caps(label_font, self.s(layout.ROW_LABEL) - self.bounds[1]),
                              lang.tr("LOCAL TIME"), label_font, fill=theme.TEXT_DIM,
                              tracking=self.s(3, 1))
 
-        body_y = self.s(layout.BODY_Y) - self.bounds[1]
-        time_font = theme.font(self.s(62, 17), "bold")
+        middle = self.s(layout.ROW_MAIN) - self.bounds[1]
+        time_font = theme.font(self.s(layout.MAIN_SIZE, 17), "bold")
         small_font = theme.font(self.s(23, 9), "semibold")
 
         # Seconds and meridiem stack to the right of the big hours:minutes;
@@ -76,16 +76,22 @@ class ClockLayer(Layer):
         row_w = time_w + self.s(10) + stack_w
         x0 = max(0, cx - row_w // 2)
 
-        draw.text((x0, body_y - self.s(4)), time_str, font=time_font, fill=theme.TEXT)
+        top = theme.top_for_caps(time_font, middle)
+        draw.text((x0, top), time_str, font=time_font, fill=theme.TEXT)
+        # AM/PM hangs from the top of the digits; seconds stand on their base.
+        _, big_top, _, big_base = time_font.getbbox("H")
+        _, small_top, _, small_base = small_font.getbbox("H")
         sx = x0 + time_w + self.s(10)
         if ampm:
-            draw.text((sx, body_y + self.s(2)), ampm, font=small_font, fill=theme.ACCENT)
-        draw.text((sx, body_y + self.s(30)), secs_str, font=small_font,
+            draw.text((sx, top + big_top - small_top), ampm, font=small_font, fill=theme.ACCENT)
+        draw.text((sx, top + big_base - small_base), secs_str, font=small_font,
                   fill=theme.TEXT_DIM)
 
-        date_font = theme.font(self.s(23, 9), "medium")
-        date_y = body_y + theme.line_height(time_font) - self.s(6)
-        theme.tracked_center(draw, cx, date_y, date_str.upper(), date_font,
-                             fill=theme.TEXT_MUTED, tracking=self.s(1, 1))
+        text, font, tracking = theme.fit_tracked(
+            draw, date_str.upper(), w,
+            [(theme.font(self.s(size, 8), "medium"), self.s(1, 1)) for size in layout.DETAIL_SIZES])
+        theme.tracked_center(
+            draw, cx, theme.top_for_caps(font, self.s(layout.ROW_DETAIL) - self.bounds[1]),
+            text, font, fill=theme.TEXT_MUTED, tracking=tracking)
 
         return self._mark_all_dirty_if_changed()

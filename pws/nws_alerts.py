@@ -5,7 +5,7 @@ Alerts used to arrive only inside the Pirate Weather forecast call, which is
 cached for the station's refresh interval multiplied by the number of stations
 (10 min x 3 = 30 min). A tornado warning could reach the screen half an hour
 late. The NWS publishes the same alerts on a free, keyless API that costs no
-Pirate Weather quota, so poll it every minute for US locations.
+Pirate Weather quota, so poll it every 30 seconds for US locations.
 
 https://www.weather.gov/documentation/services-web-api (alerts/active?point=)
 """
@@ -24,7 +24,7 @@ ALERTS_URL = "https://api.weather.gov/alerts/active"
 PROJECT_URL = "https://github.com/dexdeadly/pirate-weatharr-station"
 
 #: NWS asks clients not to poll more than about every 30 s.
-POLL_SEC = 60
+POLL_SEC = 30
 #: Older than this and the poller stops vouching for its list, so callers fall
 #: back to the alerts inside the Pirate Weather payload.
 FRESH_SEC = 300
@@ -37,6 +37,21 @@ def _epoch(iso: Any) -> Optional[float]:
         return datetime.fromisoformat(str(iso)).timestamp()
     except (TypeError, ValueError):
         return None
+
+
+def _keys(props: dict) -> list[str]:
+    """
+    What identifies the event across the updates the NWS re-issues for it: the
+    VTEC event numbers ("KHGX.TO.W.0012") where there are any, otherwise this
+    message's id and those of the messages it updates.
+    """
+    codes = (props.get("parameters") or {}).get("VTEC") or []
+    events = [".".join(parts[2:6]) for parts in (str(code).strip("/").split(".") for code in codes)
+              if len(parts) >= 7]
+    if events:
+        return events
+    references = [r.get("identifier") for r in props.get("references") or [] if isinstance(r, dict)]
+    return [str(k) for k in (props.get("id"), *references) if k]
 
 
 def normalize_feature(props: dict) -> Optional[dict]:
@@ -60,7 +75,10 @@ def normalize_feature(props: dict) -> Optional[dict]:
         "regions": regions,
         "expires": normalize.until_label(_epoch(props.get("ends") or props.get("expires"))),
         "description": str(props.get("description") or "").strip(),
+        "instruction": str(props.get("instruction") or "").strip(),
+        "sent": _epoch(props.get("sent")),
         "id": str(props.get("id") or ""),
+        "keys": _keys(props),
     }
 
 

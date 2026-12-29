@@ -67,17 +67,17 @@ class HeaderCurrentLayer(AnimatedIconsMixin, Layer):
         cx = w // 2
 
         # Column label, on the shared baseline.
-        label_font = theme.font(self.s(18, 8), "semibold")
-        theme.tracked_center(draw, cx, self.s(layout.LABEL_Y) - self.bounds[1],
+        label_font = theme.font(self.s(layout.LABEL_SIZE, 8), "semibold")
+        theme.tracked_center(draw, cx, theme.top_for_caps(label_font, self.s(layout.ROW_LABEL) - self.bounds[1]),
                              lang.tr("CURRENTLY"), label_font, fill=theme.TEXT_DIM,
                              tracking=self.s(3, 1))
 
-        body_y = self.s(layout.BODY_Y) - self.bounds[1]
+        middle = self.s(layout.ROW_MAIN) - self.bounds[1]
         color = theme.temp_color(temp_f)
 
         # Measure the icon + temperature + unit row, then centre it as a group.
         icon_size = self.s(62, 1)
-        temp_font = theme.font(self.s(62, 17), "black")
+        temp_font = theme.font(self.s(layout.MAIN_SIZE, 17), "black")
         unit_font = theme.font(self.s(26, 10), "bold")
         temp_w = theme.text_width(draw, temp, temp_font)
         unit_w = theme.text_width(draw, unit, unit_font)
@@ -85,11 +85,14 @@ class HeaderCurrentLayer(AnimatedIconsMixin, Layer):
         row_w = temp_w + self.s(4) + unit_w + icon_size + self.s(12)
 
         x = max(0, cx - row_w // 2)
-        self._register_icon(x, body_y, icon_size, icon_key)
+        self._register_icon(x, middle - icon_size // 2, icon_size, icon_key)
         x += icon_size + self.s(12)
 
-        draw.text((x, body_y - self.s(4)), temp, font=temp_font, fill=color)
-        draw.text((x + temp_w + self.s(4), body_y + self.s(6)), unit,
+        top = theme.top_for_caps(temp_font, middle)
+        draw.text((x, top), temp, font=temp_font, fill=color)
+        # The unit hangs from the top of the digits.
+        unit_y = top + temp_font.getbbox("H")[1] - unit_font.getbbox("H")[1]
+        draw.text((x + temp_w + self.s(4), unit_y), unit,
                   font=unit_font, fill=theme.with_alpha(color, 210))
 
         # Condition + feels-like on one muted line beneath, also centred.
@@ -97,11 +100,10 @@ class HeaderCurrentLayer(AnimatedIconsMixin, Layer):
         if feels and feels not in ("--°F", "--°C"):
             feels_label = lang.tr("Feels")
             detail = f"{summary} · {feels_label} {feels}" if summary else f"{feels_label} {feels}"
-        detail_y = body_y + theme.line_height(temp_font) - self.s(6)
         if detail:
             text, font, tracking = theme.fit_tracked(
                 draw, detail.upper(), w,
-                [(theme.font(self.s(size, 8), "medium"), self.s(1, 1))
-                 for size in (20, 18, 16, 14)])
-            theme.tracked_center(draw, cx, detail_y, text, font,
-                                 fill=theme.TEXT_MUTED, tracking=tracking)
+                [(theme.font(self.s(size, 8), "medium"), self.s(1, 1)) for size in layout.DETAIL_SIZES])
+            theme.tracked_center(
+                draw, cx, theme.top_for_caps(font, self.s(layout.ROW_DETAIL) - self.bounds[1]),
+                text, font, fill=theme.TEXT_MUTED, tracking=tracking)

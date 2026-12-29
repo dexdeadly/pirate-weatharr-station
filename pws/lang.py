@@ -233,7 +233,21 @@ _ES = {
     "cond:thunderstorm": "Tormenta eléctrica",
 
     # -- space weather and night sky pages --------------------------------
-    "Space Weather": "Clima espacial",
+    "Space Weather / Ham Conditions": "Clima espacial / Radioafición",
+    "Aurora and Sun": "Aurora y Sol",
+    "HF Absorption and Overview": "Absorción HF y resumen",
+    "AURORA FORECAST": "PRONÓSTICO DE AURORA",
+    "SOLAR ULTRAVIOLET IMAGER": "IMAGEN SOLAR ULTRAVIOLETA",
+    "HF ABSORPTION PREDICTION (D-RAP)": "PREDICCIÓN DE ABSORCIÓN HF (D-RAP)",
+    "SPACE WEATHER OVERVIEW": "RESUMEN DEL CLIMA ESPACIAL",
+    "Image unavailable": "Imagen no disponible",
+    "SATELLITE": "SATÉLITE",
+    "Weather Alert": "Alerta meteorológica",
+    "DETAILS": "DETALLES",
+    "WHAT TO DO": "QUÉ HACER",
+    "Acquiring satellite imagery…": "Obteniendo imágenes de satélite…",
+    "Infrared: whiter is higher, colder cloud. Low cloud and fog may not show.":
+        "Infrarrojo: más blanco, nube más alta y fría. Las nubes bajas y la niebla pueden no verse.",
     "SPACE WEATHER": "CLIMA ESPACIAL",
     "Space weather data unavailable": "Datos de clima espacial no disponibles",
     "SOLAR FLUX": "FLUJO SOLAR",

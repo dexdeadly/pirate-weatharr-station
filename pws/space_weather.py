@@ -13,9 +13,11 @@ import re
 import threading
 import time
 from datetime import datetime, timedelta, timezone
+from io import BytesIO
 from typing import Any, Optional
 
 import requests
+from PIL import Image
 
 from pws import lang
 
@@ -32,7 +34,13 @@ FEEDS = {
     "mag": ("products/summary/solar-wind-mag-field.json", 300, 2 * 3600),
     "xray": ("json/goes/primary/xrays-6-hour.json", 300, 2 * 3600),
     "alerts": ("products/alerts.json", 300, 2 * 3600),
+    # Pictures. Each carries its own time stamp.
+    "aurora": ("images/animations/ovation/north/latest.jpg", 900, 3 * 3600),
+    "sun": ("images/animations/suvi/primary/304/latest.png", 900, 6 * 3600),
+    "absorption": ("images/animations/d-rap/global/latest.png", 600, 2 * 3600),
+    "overview": ("images/swx-overview-large.gif", 600, 3 * 3600),
 }
+_PICTURES = (".jpg", ".png", ".gif")
 
 GOOD, FAIR, POOR = "GOOD", "FAIR", "POOR"
 
@@ -50,6 +58,12 @@ def _utc(text: Any, fmt: str = "%Y-%m-%dT%H:%M:%S") -> Optional[datetime]:
         return datetime.strptime(str(text).strip().rstrip("Z"), fmt).replace(tzinfo=timezone.utc)
     except ValueError:
         return None
+
+
+def _picture(data: bytes) -> Image.Image:
+    """Decode, with any transparency over black."""
+    image = Image.open(BytesIO(data)).convert("RGBA")
+    return Image.alpha_composite(Image.new("RGBA", image.size, (0, 0, 0, 255)), image).convert("RGB")
 
 
 # -- parsing ---------------------------------------------------------------
@@ -228,7 +242,11 @@ def band_conditions(sfi: Optional[float], kp: Optional[float],
 class SpaceWeatherClient:
     """Polls SWPC in the background; ``report()`` never blocks on the network."""
 
-    def __init__(self, user_agent: str) -> None:
+    def __init__(self, user_agent: str, *, southern: bool = False) -> None:
+        self._feeds = dict(FEEDS)
+        if southern:
+            path, every, max_age = FEEDS["aurora"]
+            self._feeds["aurora"] = (path.replace("/north/", "/south/"), every, max_age)
         self._session = requests.Session()
         self._session.headers.update({"User-Agent": user_agent})
         self._lock = threading.Lock()
@@ -255,7 +273,7 @@ class SpaceWeatherClient:
             self._stop.wait(POLL_SEC)
 
     def poll_once(self) -> None:
-        for name, (path, every, _max_age) in FEEDS.items():
+        for name, (path, every, _max_age) in self._feeds.items():
             now = time.time()
             # Half a poll of slack, so a feed due "every 300 s" isn't skipped
             # for having been fetched 299 s ago.
@@ -265,8 +283,10 @@ class SpaceWeatherClient:
             try:
                 resp = self._session.get(BASE_URL + path, timeout=20)
                 resp.raise_for_status()
-                data = resp.text if path.endswith(".txt") else resp.json()
-            except (requests.RequestException, ValueError) as exc:
+                data = (resp.text if path.endswith(".txt")
+                        else _picture(resp.content) if path.endswith(_PICTURES) else resp.json())
+            except (requests.RequestException, ValueError, OSError,
+                    Image.DecompressionBombError) as exc:
                 self._tried[name] = 0       # try again on the next poll
                 if name not in self._failing:
                     self._failing.add(name)
@@ -280,6 +300,14 @@ class SpaceWeatherClient:
         with self._lock:
             at, data = self._data.get(name, (0.0, None))
         return data if time.time() - at <= FEEDS[name][2] else None
+
+    def pictures(self, *wanted: tuple[str, str]) -> dict:
+        """Report for SpaceImagesLayer from (feed name, heading) pairs."""
+        with self._lock:
+            fetched = [self._data.get(name, (0.0, None))[0] for name, _ in wanted]
+        images = [(heading, self._get(name)) for name, heading in wanted]
+        return {"available": any(image is not None for _, image in images),
+                "images": images, "updated_at": fetched}
 
     def alerts(self) -> list[dict]:
         # The ticker asks on every frame; re-reading the feed twice a minute
