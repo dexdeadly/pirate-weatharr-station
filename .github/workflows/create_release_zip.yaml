@@ -38,6 +38,22 @@ jobs:
             echo "skip=false" >> "$GITHUB_OUTPUT"
           fi
 
+      # Never release code that fails its tests: v1.6.3 shipped a plugin.py
+      # that could not even be imported.
+      - name: Set up Python
+        if: steps.check.outputs.skip == 'false'
+        uses: actions/setup-python@v6
+        with:
+          python-version: "3.12"
+
+      - name: Run tests
+        if: steps.check.outputs.skip == 'false'
+        env:
+          PYTHONDONTWRITEBYTECODE: "1"
+        run: |
+          pip install -r requirements-dev.txt
+          python -m pytest -q -p no:cacheprovider
+
       - name: Build zip
         if: steps.check.outputs.skip == 'false'
         run: |

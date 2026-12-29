@@ -224,13 +224,16 @@ class PirateWeatherClient:
         except requests.RequestException as exc:
             with self._lock:
                 self._last_error = f"network error: {exc.__class__.__name__}"
+            # requests puts the full URL, API key included, in its messages, and
+            # this text reaches the log and the on-air ticker.
+            detail = str(exc).replace(self.api_key, "***")
             hint = ""
             if "Name or service not known" in str(exc) or "NameResolutionError" in str(exc):
                 hint = (f" Could not resolve {API_HOST} - check the container's DNS "
                         f"and outbound network access.")
             raise PirateWeatherError(
-                f"Pirate Weather request to {API_HOST} failed: {exc}.{hint}"
-            ) from exc
+                f"Pirate Weather request to {API_HOST} failed: {detail}.{hint}"
+            ) from None
 
         with self._lock:
             self._calls_made += 1

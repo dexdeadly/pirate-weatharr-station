@@ -164,7 +164,6 @@ class CurrentLayer(AnimatedIconsMixin, Layer):
 
         label_font = theme.font(self.s(20, 9), "semibold")
         value_font = theme.font(self.s(46, 14), "bold")
-        small_font = theme.font(self.s(30, 11), "bold")
 
         # High / low side by side. Each value carries a caption naming the
         # period it covers (TODAY / TONIGHT / TOMORROW / OVERNIGHT - see
@@ -207,14 +206,27 @@ class CurrentLayer(AnimatedIconsMixin, Layer):
                   fill=theme.CARD_BORDER, width=self.s(2, 1))
         cursor += self.s(18)
 
-        for name, key, color in (
+        sun_rows = (
             (lang.tr("Sunrise"), "sunrise", theme.AMBER),
             (lang.tr("Sunset"), "sunset", theme.ROSE),
-        ):
+        )
+        # Label left, time right: step both down together until every row fits
+        # (Spanish "ATARDECER" + "10:45 p. m." is far wider than English).
+        sun_track = self.s(2, 1)
+        for size, track, time_size in ((20, 2, 30), (18, 1, 28), (17, 1, 26),
+                                       (16, 1, 24), (15, 1, 22), (14, 1, 20)):
+            label_font = theme.font(self.s(size, 8), "semibold")
+            small_font = theme.font(self.s(time_size, 9), "bold")
+            sun_track = self.s(track, 1)
+            if all(theme.tracked_width(draw, name.upper(), label_font, sun_track)
+                   + self.s(8) + theme.text_width(draw, str(data.get(key) or "--"), small_font)
+                   <= w - self.s(48) for name, key, _ in sun_rows):
+                break
+        for name, key, color in sun_rows:
             if cursor + self.s(56) > y + h:
                 break
             theme.label(draw, (inner_x, cursor), name, label_font,
-                        fill=theme.TEXT_DIM, tracking=self.s(2, 1))
+                        fill=theme.TEXT_DIM, tracking=sun_track)
             theme.text_right(draw, (x + w - self.s(24), cursor - self.s(6)),
                              str(data.get(key) or "--"), small_font, fill=color)
             cursor += self.s(46)

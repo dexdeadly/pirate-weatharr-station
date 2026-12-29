@@ -487,6 +487,23 @@ def tracked_center(draw: ImageDraw.ImageDraw, center_x: int, y: int, text: str,
                         fill=fill, tracking=tracking)
 
 
+def fit_tracked(draw: ImageDraw.ImageDraw, text: str, max_width: int,
+                styles: Sequence[tuple[ImageFont.ImageFont, int]],
+                ) -> tuple[str, ImageFont.ImageFont, int]:
+    """
+    First (font, tracking) in `styles` at which `text` fits `max_width`. If
+    none does, the last one with the text cut short. Returns (text, font,
+    tracking), ready for `tracked_text`.
+    """
+    for fnt, tracking in styles:
+        if tracked_width(draw, text, fnt, tracking) <= max_width:
+            return text, fnt, tracking
+    cut = text
+    while cut and tracked_width(draw, cut + "…", fnt, tracking) > max_width:
+        cut = cut[:-1].rstrip()
+    return cut + "…", fnt, tracking
+
+
 def label(draw: ImageDraw.ImageDraw, xy: tuple[int, int], text: str,
           fnt: ImageFont.ImageFont, *, fill: Sequence[int] = TEXT_MUTED,
           tracking: int = 3) -> int:

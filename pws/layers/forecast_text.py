@@ -154,8 +154,12 @@ class ForecastTextLayer(AnimatedIconsMixin, Layer):
         if visibility and visibility != "--":
             extras.append(f"{lang.tr('Visibility')} {visibility}")
         if extras:
-            theme.label(draw, (x0 + pad, cursor), "  ·  ".join(extras), extra_font,
-                        fill=theme.TEXT_MUTED, tracking=self.s(1, 1))
+            text, font, tracking = theme.fit_tracked(
+                draw, "  ·  ".join(extras).upper(), inner_w,
+                [(theme.font(self.s(size, 8), "medium"), self.s(1, 1))
+                 for size in (20, 18, 16, 14)])
+            theme.tracked_text(draw, (x0 + pad, cursor), text, font,
+                               fill=theme.TEXT_MUTED, tracking=tracking)
             cursor += theme.line_height(extra_font) + self.s(12)
 
         # Divider

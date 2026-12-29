@@ -70,7 +70,7 @@ _ES = {
 
     # -- current conditions ----------------------------------------------
     "Feels like": "Sensación de",
-    "Feels": "Sensación de",
+    "Feels": "Sens.",
     "Wind": "Viento",
     "Humidity": "Humedad",
     "Dew Point": "Punto de rocío",
@@ -195,7 +195,8 @@ _ES = {
         "Índice UV máximo de {u} ({d}); se recomienda protección solar.",
 
     # -- regional / WMO summaries ----------------------------------------
-    "Clear": "Despejado",    "Mostly Clear": "Mayormente despejado",
+    "Clear": "Despejado",
+    "Mostly Clear": "Mayormente despejado",
     "Partly Cloudy": "Parcialmente nublado",
     "Overcast": "Cubierto",
     "Fog": "Niebla",
@@ -233,7 +234,6 @@ _ES = {
 
     # -- fallbacks / misc ------------------------------------------------
     "Current conditions": "Condiciones actuales",
-    "Unknown": "Desconocido",
     " and more": " y más",
 }
 

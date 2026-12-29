@@ -30,6 +30,7 @@ from urllib.error import HTTPError, URLError
 from urllib.request import Request, urlopen
 
 from pws import icons_anim, lang, layout, logrotate, map_tiles, noaa_radar, normalize, regional, status, surf, theme
+from pws.music import scan_tracks, start_music
 from pws.nws_alerts import NWSAlertPoller
 from dataclasses import dataclass
 

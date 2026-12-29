@@ -94,11 +94,15 @@ class MusicFeeder:
     def _run(self) -> None:
         fd: int | None = None
         while not self._stop.is_set():
+            if fd is None:
+                fd = self._open_writer()
+                if fd is None:
+                    return
             tracks = self._next_pass()
             if not tracks:
                 print(f"[music] no audio files left in {self.directory}; "
                       f"checking again in 30s", flush=True)
-                self._stop.wait(30)
+                fd = self._silence(30, fd)
                 continue
             played_any = False
             for track in tracks:
@@ -112,7 +116,7 @@ class MusicFeeder:
                 played_any = played_any or ok
             if not played_any:
                 # Every file failed to decode; don't spin.
-                self._stop.wait(10)
+                fd = self._silence(10, fd)
         if fd is not None:
             try:
                 os.close(fd)
@@ -192,6 +196,30 @@ class MusicFeeder:
             print(f"[music] skipped '{track.name}' (could not be decoded)", flush=True)
             return False, fd
         return True, fd
+
+    def _silence(self, seconds: float, fd: int | None) -> int | None:
+        """
+        Feed silence while there is nothing to play. The streaming ffmpeg waits
+        for this input, so leaving the pipe idle would freeze the video too.
+        Returns the fd to keep using, or None once the reader has gone.
+        """
+        if fd is None:
+            return None
+        chunk = bytes(_CHUNK)
+        try:
+            for _ in range(int(seconds * self._bytes_per_sec) // _CHUNK):
+                if self._stop.is_set():
+                    break
+                self._pace()
+                os.write(fd, chunk)
+                self._bytes_sent += _CHUNK
+        except OSError:
+            try:
+                os.close(fd)
+            except OSError:
+                pass
+            return None
+        return fd
 
     def _pace(self) -> None:
         ahead = (self._bytes_sent / self._bytes_per_sec) - (time.monotonic() - self._clock_start)

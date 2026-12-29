@@ -93,13 +93,15 @@ class HeaderCurrentLayer(AnimatedIconsMixin, Layer):
                   font=unit_font, fill=theme.with_alpha(color, 210))
 
         # Condition + feels-like on one muted line beneath, also centred.
-        detail_font = theme.font(self.s(20, 8), "medium")
         detail = summary
         if feels and feels not in ("--°F", "--°C"):
             feels_label = lang.tr("Feels")
             detail = f"{summary} · {feels_label} {feels}" if summary else f"{feels_label} {feels}"
         detail_y = body_y + theme.line_height(temp_font) - self.s(6)
-        lines = theme.wrap(draw, detail, detail_font, w, max_lines=1)
-        if lines:
-            theme.tracked_center(draw, cx, detail_y, lines[0].upper(), detail_font,
-                                 fill=theme.TEXT_MUTED, tracking=self.s(1, 1))
+        if detail:
+            text, font, tracking = theme.fit_tracked(
+                draw, detail.upper(), w,
+                [(theme.font(self.s(size, 8), "medium"), self.s(1, 1))
+                 for size in (20, 18, 16, 14)])
+            theme.tracked_center(draw, cx, detail_y, text, font,
+                                 fill=theme.TEXT_MUTED, tracking=tracking)

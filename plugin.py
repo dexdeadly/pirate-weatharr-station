@@ -106,6 +106,7 @@ def _host_has_leader_election() -> bool:
     except Exception:
         return False
 
+
 #: How often a process waiting for the cross-process start lock retries.
 _START_LOCK_POLL_SEC = 0.2
 
@@ -500,7 +501,7 @@ def _build_fields() -> list[dict[str, Any]]:
 
 class Plugin:
     name = "PWS - Pirate Weather Station"
-    version = "1.6.3"
+    version = "1.6.4"
     description = (
         "TV-style weather channels powered by the Pirate Weather API. Runs up "
         "to three stations, each with its own location and Dispatcharr channel."
@@ -711,7 +712,8 @@ class Plugin:
             return
         if not self._truthy(settings.get("auto_start", True)):
             return
-        wanted = self._configured_stations(settings)
+        # Only the lead station of a shared channel has a process of its own.
+        wanted = [group[0] for group in self._channel_groups(settings)]
         if not wanted or all(
             self._is_process_running(self._station_runtime(settings, idx, "pid"),
                                      self._station_runtime(settings, idx, "run_token"))
@@ -719,7 +721,8 @@ class Plugin:
         ):
             return
         _log.info("PWS auto-start: relaunching stations %s", wanted)
-        result = self._handle_start({"settings": settings, "logger": _log})
+        result = self._handle_start({"settings": settings, "logger": _log},
+                                    only_if_desired=True)
         _log.info("PWS auto-start: %s", result.get("message"))
 
     # -- one-time migration from the old 'pws' plugin key ------------------
@@ -808,13 +811,18 @@ class Plugin:
 
     # -- actions ----------------------------------------------------------
 
-    def _handle_start(self, context: Dict[str, Any]) -> Dict[str, Any]:
+    def _handle_start(self, context: Dict[str, Any], *,
+                      only_if_desired: bool = False) -> Dict[str, Any]:
         # Hold the cross-process start lock for the whole decision. Auto-start
         # runs in every Dispatcharr process at once; re-reading settings under
         # the lock means a later process sees the PIDs an earlier one just
         # launched instead of a stale snapshot, so stations never start twice.
         try:
             with self._start_guard():
+                if only_if_desired and not self._fresh_settings(
+                        context.get("settings") or {}).get("desired_running"):
+                    # The user pressed Stop while auto-start waited its turn.
+                    return {"status": "stopped", "message": "stop requested; not starting"}
                 return self._handle_start_locked(context)
         except TimeoutError as exc:
             return {"status": "error", "message": f"{exc}. Try again in a minute."}
@@ -1035,13 +1043,35 @@ class Plugin:
 
     def _handle_stop(self, context: Dict[str, Any], *,
                      user_stop: bool = False) -> Dict[str, Any]:
+        if user_stop:
+            # An explicit Stop (or disabling the plugin) means "stay off":
+            # auto-start must not bring the stations back. Saved before
+            # anything is terminated, so a check running meanwhile sees it.
+            try:
+                self._persist_settings({"desired_running": False})
+            except Exception:
+                # Never let a failed save (e.g. the plugin's record is already
+                # deleted) keep the renderers from being stopped below.
+                _log.exception("PWS: could not record the stop request")
+        try:
+            # Same lock as starting: otherwise auto-start could relaunch a
+            # station between its termination here and its PID being cleared,
+            # leaving a renderer nobody tracks.
+            with self._start_guard():
+                return self._handle_stop_locked(context, user_stop=user_stop)
+        except TimeoutError as exc:
+            return {"status": "error", "message": f"{exc}. Try again in a minute.",
+                    "settings": self._fresh_settings(context.get("settings") or {})}
+
+    def _handle_stop_locked(self, context: Dict[str, Any], *,
+                            user_stop: bool) -> Dict[str, Any]:
         logger = context.get("logger")
-        settings = dict(context.get("settings") or {})
+        # Re-read under the lock: a start that just finished may have recorded
+        # PIDs the caller's snapshot doesn't have.
+        settings = self._fresh_settings(context.get("settings") or {})
 
         updates: Dict[str, Any] = {}
         if user_stop:
-            # An explicit Stop (or disabling the plugin) means "stay off":
-            # auto-start must not bring the stations back.
             updates["desired_running"] = False
         clears: list[str] = []
         stopped = 0
@@ -1449,7 +1479,7 @@ class Plugin:
         clear = clear or []
         allowed = self._allowed_setting_keys()
         with transaction.atomic():
-     https://github.com/dexdeadly/pirate-weatharr-station/pull/12/conflict?name=pws%252Fmain.py&ancestor_oid=8b5569b64e619b3bf0d7f02c6abfc4e6730fc2f9&base_oid=df40f4fa914a10c42c71e302e019aa7f26917780&head_oid=3de640f384a6abc878bdbd5187f96294f4c6d595       cfg = PluginConfig.objects.select_for_update().get(key=self._plugin_key)
+            cfg = PluginConfig.objects.select_for_update().get(key=self._plugin_key)
             stored = dict(cfg.settings or {})
             stored.update(updates)
             for key in clear:
@@ -1468,28 +1498,23 @@ class Plugin:
     # -- helpers ----------------------------------------------------------
 
     @contextmanager
-    def _start_guard(self):
-        with _START_LOCK:
-            lock_file = None
-            try:
-                if fcntl:
-                    lock_file = open(self._start_lock_path, "a+b")
-                    # Poll instead of blocking. Under uWSGI's gevent loop
-                    # (Dispatcharr's default) a blocking flock() is a raw
-                    # syscall that freezes the whole worker, including the
-                    # greenlet that already holds the lock through another
-                    # file handle, so the worker deadlocks on itself and every
-                    # other process queues behind it. time.sleep() is
-                    # gevent-patched, so polling lets the holder finish.
-                    while True:
-                        try:
-                            fcntl.flock(lock_file.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
-                            break
-                        except BlockingIOError:
-                            time.sleep(_START_LOCK_POLL_SEC)
-                yield
-            finally:
-                if lock_file and fcntl:
+    def _start_guard(self, timeout: float = _START_LOCK_TIMEOUT_SEC):
+        """Serialise starts across threads and Dispatcharr processes.
+
+        Both locks are polled with short sleeps rather than taken with a
+        blocking call: under gevent, time.sleep() yields to the hub, while a
+        blocking flock() would stall the whole uWSGI worker.
+        """
+        deadline = time.monotonic() + timeout
+        while not _START_LOCK.acquire(blocking=False):
+            if time.monotonic() >= deadline:
+                raise TimeoutError("PWS: another start/stop is still in progress")
+            time.sleep(_START_LOCK_POLL_SEC)
+        lock_file = None
+        try:
+            if fcntl:
+                lock_file = open(self._start_lock_path, "a+b")
+                while True:
                     try:
                         fcntl.flock(lock_file.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
                         break
@@ -1498,7 +1523,7 @@ class Plugin:
                             raise TimeoutError(
                                 "PWS: another Dispatcharr process is still starting "
                                 "or stopping the stations")
-                        time.sleep(0.05)
+                        time.sleep(_START_LOCK_POLL_SEC)
             yield
         finally:
             if lock_file is not None:

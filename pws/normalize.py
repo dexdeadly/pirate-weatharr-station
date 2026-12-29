@@ -783,7 +783,7 @@ def build_alerts(payload: dict) -> list[dict]:
             region_text = ", ".join(str(r).strip() for r in regions if str(r).strip())
         else:
             region_text = ""
-        severity = str(item.get("severity") or lang.tr("Unknown")).title()
+        severity = str(item.get("severity") or "Unknown").title()
         out.append(
             {
                 "title": title,

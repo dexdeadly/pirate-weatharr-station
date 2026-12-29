@@ -1,9 +1,10 @@
 Background music for PWS.
 
-Drop .mp3/.m4a/.aac/.flac/.ogg/.wav files in this folder, then restart the
-station. Each run picks one track at random and loops it under the video at the
-volume set in the plugin settings ("Background Music Volume"); pws.log records
-which track was chosen.
+Drop .mp3/.m4a/.aac/.flac/.ogg/.wav files in this folder. Every track plays in
+shuffled order under the video, at the volume set in the plugin settings
+("Background Music Volume"), and the list reshuffles and repeats when it ends.
+Files added or removed are picked up on the next pass, no restart needed; the
+station's log records each track as it starts.
 
 Set that volume to 0 to disable music entirely.
 

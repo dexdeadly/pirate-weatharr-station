@@ -49,7 +49,7 @@ def normalize_feature(props: dict) -> Optional[dict]:
     title = str(props.get("headline") or event).strip()
     if not title:
         return None
-    severity = str(props.get("severity") or lang.tr("Unknown")).title()
+    severity = str(props.get("severity") or "Unknown").title()
     areas = [a.strip() for a in str(props.get("areaDesc") or "").split(";") if a.strip()]
     regions = ", ".join(areas[:MAX_AREAS]) + (lang.tr(" and more") if len(areas) > MAX_AREAS else "")
     return {
