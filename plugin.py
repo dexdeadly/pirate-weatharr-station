@@ -88,6 +88,10 @@ _START_LOCK = _native_lock()
 #: serving requests instead of freezing every request it holds.
 _START_LOCK_TIMEOUT_SEC = 60
 
+#: Limit when Dispatcharr itself is waiting on us: it holds its own reload
+#: lock while calling stop(), and leader services must end within 5 seconds.
+_HOST_LOCK_TIMEOUT_SEC = 3
+
 
 def _gevent_patched() -> bool:
     """True inside Dispatcharr's uWSGI workers (gevent, monkey-patched)."""
@@ -565,7 +569,7 @@ def _build_fields() -> list[dict[str, Any]]:
 
 class Plugin:
     name = "PWS - Pirate Weather Station"
-    version = "1.8.1"
+    version = "1.8.2"
     description = (
         "TV-style weather channels powered by the Pirate Weather API. Runs up "
         "to three stations, each with its own location and Dispatcharr channel."
@@ -701,7 +705,8 @@ class Plugin:
             except PluginConfig.DoesNotExist:
                 settings = {}
             context = {"settings": settings, "logger": None}
-        return self._handle_stop(context, user_stop=reason != "reload")
+        return self._handle_stop(context, user_stop=reason != "reload",
+                                 lock_timeout=_HOST_LOCK_TIMEOUT_SEC)
 
     # -- auto-start -------------------------------------------------------
 
@@ -740,7 +745,8 @@ class Plugin:
             if stop_event.wait(_AUTOSTART_DELAY_SEC):
                 return
             while not stop_event.is_set():
-                self._autostart_pass()
+                # A busy lock is not worth waiting for: the next pass retries.
+                self._autostart_pass(lock_timeout=_HOST_LOCK_TIMEOUT_SEC)
                 if stop_event.wait(_AUTOSTART_RECHECK_SEC):
                     return
 
@@ -750,13 +756,13 @@ class Plugin:
         time.sleep(_AUTOSTART_DELAY_SEC)
         self._autostart_pass()
 
-    def _autostart_pass(self) -> None:
+    def _autostart_pass(self, lock_timeout: float = _START_LOCK_TIMEOUT_SEC) -> None:
         try:
-            self._migrate_legacy_install()
+            self._migrate_legacy_install(lock_timeout)
         except Exception:
             _log.exception("PWS: migrating the previous install failed")
         try:
-            self._autostart()
+            self._autostart(lock_timeout)
         except Exception:
             _log.exception("PWS auto-start failed")
         finally:
@@ -766,7 +772,7 @@ class Plugin:
             except Exception:
                 pass
 
-    def _autostart(self) -> None:
+    def _autostart(self, lock_timeout: float = _START_LOCK_TIMEOUT_SEC) -> None:
         """Relaunch stations that should be running but aren't."""
         cfg = PluginConfig.objects.filter(key=self._plugin_key).first()
         if not cfg or not cfg.enabled:
@@ -786,12 +792,13 @@ class Plugin:
             return
         _log.info("PWS auto-start: relaunching stations %s", wanted)
         result = self._handle_start({"settings": settings, "logger": _log},
-                                    only_if_desired=True)
+                                    only_if_desired=True, lock_timeout=lock_timeout)
         _log.info("PWS auto-start: %s", result.get("message"))
 
     # -- one-time migration from the old 'pws' plugin key ------------------
 
-    def _migrate_legacy_install(self) -> bool:
+    def _migrate_legacy_install(
+            self, lock_timeout: float = _START_LOCK_TIMEOUT_SEC) -> bool:
         """
         Adopt a previous install's settings, channels and running state.
 
@@ -802,7 +809,14 @@ class Plugin:
         """
         if self._plugin_key in _LEGACY_PLUGIN_KEYS:
             return False
-        with self._start_guard():
+        # Nearly every call has nothing to migrate; find that out without the
+        # lock, so Status never waits for a start in progress.
+        cfg = PluginConfig.objects.filter(key=self._plugin_key).first()
+        if cfg is None or (cfg.settings or {}).get("migrated_from") or not any(
+                PluginConfig.objects.filter(key=key).first()
+                for key in _LEGACY_PLUGIN_KEYS):
+            return False
+        with self._start_guard(lock_timeout):
             cfg = PluginConfig.objects.filter(key=self._plugin_key).first()
             if cfg is None:
                 return False
@@ -876,13 +890,14 @@ class Plugin:
     # -- actions ----------------------------------------------------------
 
     def _handle_start(self, context: Dict[str, Any], *,
-                      only_if_desired: bool = False) -> Dict[str, Any]:
-        # Hold the cross-process start lock for the whole decision. Auto-start
-        # runs in every Dispatcharr process at once; re-reading settings under
+                      only_if_desired: bool = False,
+                      lock_timeout: float = _START_LOCK_TIMEOUT_SEC) -> Dict[str, Any]:
+        # Hold the cross-process start lock for the whole decision. Several
+        # processes can ask for a start at once; re-reading settings under
         # the lock means a later process sees the PIDs an earlier one just
         # launched instead of a stale snapshot, so stations never start twice.
         try:
-            with self._start_guard():
+            with self._start_guard(lock_timeout):
                 if only_if_desired and not self._fresh_settings(
                         context.get("settings") or {}).get("desired_running"):
                     # The user pressed Stop while auto-start waited its turn.
@@ -1106,7 +1121,8 @@ class Plugin:
                 "label": f"{label} on ch {channel.channel_number}"}
 
     def _handle_stop(self, context: Dict[str, Any], *,
-                     user_stop: bool = False) -> Dict[str, Any]:
+                     user_stop: bool = False,
+                     lock_timeout: float = _START_LOCK_TIMEOUT_SEC) -> Dict[str, Any]:
         if user_stop:
             # An explicit Stop (or disabling the plugin) means "stay off":
             # auto-start must not bring the stations back. Saved before
@@ -1121,7 +1137,7 @@ class Plugin:
             # Same lock as starting: otherwise auto-start could relaunch a
             # station between its termination here and its PID being cleared,
             # leaving a renderer nobody tracks.
-            with self._start_guard():
+            with self._start_guard(lock_timeout):
                 return self._handle_stop_locked(context, user_stop=user_stop)
         except TimeoutError as exc:
             return {"status": "error", "message": f"{exc}. Try again in a minute.",
@@ -2055,7 +2071,7 @@ class Plugin:
         while time.time() < deadline:
             if not self._is_process_running(pid):
                 break
-            time.sleep(0.5)
+            time.sleep(0.1)
         else:
             try:
                 kill(pid, signal.SIGKILL)
@@ -2096,7 +2112,21 @@ class Plugin:
             return True
         except OSError:
             return False
-        return True
+        return not self._is_zombie(pid_int)
+
+    @staticmethod
+    def _is_zombie(pid: int) -> bool:
+        """True for a process that has exited but whose parent has not reaped it.
+
+        Only the Dispatcharr process that launched a renderer can reap it, and
+        os.kill(pid, 0) still succeeds until then. Counting that as running
+        made every stop from another process wait its full timeout.
+        """
+        try:
+            with open(f"/proc/{pid}/stat", "rb") as fh:
+                return fh.read().rpartition(b")")[2].split()[0] == b"Z"
+        except (OSError, IndexError):
+            return False
 
     def _reap_process(self, pid: int) -> None:
         try:
