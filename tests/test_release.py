@@ -20,3 +20,9 @@ def test_release_zip_folder_matches_registry_slug():
     folder = re.search(r"PLUGIN_DIR=(\S+)", workflow).group(1)
     slug = "pirate-weatharr-station"
     assert folder == re.sub(r"[^a-z0-9_]", "_", slug.replace("-", "_").lower())
+
+
+def test_manifest_declares_the_capabilities_the_plugin_uses():
+    manifest = json.loads((REPO / "plugin.json").read_text())
+    assert set(manifest["capabilities"]) >= {
+        "subprocess", "outbound_network", "persistent_service", "network_listener"}
