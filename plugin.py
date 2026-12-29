@@ -317,12 +317,48 @@ _SHARED_FIELDS: list[dict[str, Any]] = [
         "max": 100,
         "step": 5,
         "help_text": (
-            "0 disables music. A few example tracks are included in the "
-            "plugin's assets/music folder; add your own .mp3/.m4a/.aac/.flac/"
+            "0 disables music. Example tracks are included in the plugin's "
+            "assets/music/generic folder; add your own .mp3/.m4a/.aac/.flac/"
             ".ogg/.wav files there (or remove the examples). Every track in "
             "the folder plays in shuffled order, and the whole list repeats "
             "(reshuffled) when it finishes. Files added or removed are picked "
-            "up on the next pass. pws.log records each track as it starts."
+            "up on the next pass. The station's log records each track."
+        ),
+    },
+    {
+        "id": "weather_music",
+        "label": "WeatherAware Music",
+        "type": "boolean",
+        "default": False,
+        "help_text": (
+            "Match the music to the current weather. Off plays the generic "
+            "folder. On plays the assets/music folder for the conditions "
+            "right now: clear, cloudy, rain, thunderstorm, snow, fog or wind, "
+            "each with an example track to add to or replace. An empty folder "
+            "falls back to generic. A shared channel follows its first station."
+        ),
+    },
+    {
+        "id": "space_weather",
+        "label": "Space Weather Page (Ham Radio)",
+        "type": "boolean",
+        "default": False,
+        "help_text": (
+            "Adds a page for radio operators: solar flux, A and K index, X-ray "
+            "flux, solar wind, NOAA R/S/G scales and estimated HF band "
+            "conditions. Geomagnetic storm and radio blackout alerts join the "
+            "ticker. Data from NOAA SWPC; uses no Pirate Weather calls."
+        ),
+    },
+    {
+        "id": "night_sky",
+        "label": "Night Sky Page (Astronomy)",
+        "type": "boolean",
+        "default": False,
+        "help_text": (
+            "Adds a stargazing page for each location: tonight's rating, dark "
+            "hours, seeing, moon, visible planets, aurora chance and the next "
+            "meteor shower. Uses no extra Pirate Weather calls."
         ),
     },
     {
@@ -334,7 +370,9 @@ _SHARED_FIELDS: list[dict[str, Any]] = [
             "Pages to show, in order. Remove a name to hide that page; reorder "
             "names to reorder pages. Names: current, hourly, daily, radar, "
             "regional, forecast_map, forecast_text, surf, almanac. Radar needs "
-            "a radar source and Surf a surf spot. Blank shows every page."
+            "a radar source and Surf a surf spot. Blank shows every page. "
+            "space_weather and night_sky go last when switched on; add their "
+            "names here to place them elsewhere."
         ),
     },
     {
@@ -501,7 +539,7 @@ def _build_fields() -> list[dict[str, Any]]:
 
 class Plugin:
     name = "PWS - Pirate Weather Station"
-    version = "1.6.4"
+    version = "1.7.0"
     description = (
         "TV-style weather channels powered by the Pirate Weather API. Runs up "
         "to three stations, each with its own location and Dispatcharr channel."
@@ -1332,6 +1370,7 @@ class Plugin:
             "page_seconds": self._page_seconds(settings),
             "radar_source": settings.get("radar_source") or "noaa",
             "music_volume": round(self._music_volume(settings), 2),
+            "weather_music": self._truthy(settings.get("weather_music")),
             "data_interval": int(data_interval),
             "regional_interval": int(regional_interval),
             "rss": self._sanitize_rss_urls(settings.get("rss_urls") or ""),
@@ -1615,15 +1654,23 @@ class Plugin:
 
     @staticmethod
     def _page_order(settings: Dict[str, Any]) -> str:
-        """Normalised page list for --pages (unknown names dropped)."""
+        """
+        Normalised page list for --pages (unknown names dropped). The optional
+        pages follow their own switches: off hides them even if listed here,
+        on adds them at the end unless listed.
+        """
         known = ("current", "hourly", "daily", "radar", "regional",
                  "forecast_map", "forecast_text", "surf", "almanac")
+        optional = [name for name in ("space_weather", "night_sky")
+                    if Plugin._truthy(settings.get(name))]
         seen: list[str] = []
         for token in str(settings.get("page_order") or "").replace(",", " ").split():
             name = token.strip().lower().replace("-", "_")
-            if name in known and name not in seen:
+            if name in (*known, *optional) and name not in seen:
                 seen.append(name)
-        return ",".join(seen or known)
+        order = seen if set(seen) & set(known) else [*known, *seen]
+        order += [name for name in optional if name not in order]
+        return ",".join(order)
 
     @staticmethod
     def _page_seconds(settings: Dict[str, Any]) -> int:
@@ -1868,6 +1915,8 @@ class Plugin:
             "--video-kbps", str(encoding["video_kbps"]),
             "--out", stream_url,
         ]
+        if self._truthy(settings.get("weather_music")):
+            cmd.append("--weather-music")
         surf = encoding.get("surf")
         if not locations:
             if location_label:

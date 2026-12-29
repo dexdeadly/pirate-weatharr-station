@@ -14,7 +14,7 @@ graphics and animated icons. See [NOTICE.md](NOTICE.md) for what is reused.
 
 ## Pages
 
-The channel cycles through up to nine pages, 14 seconds each by default. The
+The channel cycles through up to eleven pages, 14 seconds each by default. The
 **Pages and Order** setting chooses which pages appear and in what order (the
 names are in brackets below), and **Seconds Per Page** sets the dwell time:
 
@@ -29,6 +29,8 @@ names are in brackets below), and **Seconds Per Page** sets the dwell time:
 | Extended Forecast (`forecast_text`) | Narrative panels for today and tomorrow with an eight-value stat grid, feels-like, accumulation, visibility and moon phase |
 | Surf Report (`surf`) | Only when a surf spot is set. Estimated surf height and rating, primary/secondary swell, wind, water temperature, next tides and a 5-day wave outlook. See [Surf report](#surf-report) |
 | Almanac (`almanac`) | Sunrise/sunset, dawn/dusk, a phase-accurate moon icon, UV, ozone, accumulations, fire index |
+| Space Weather (`space_weather`) | Off by default. For ham radio operators: solar flux, A/K index, X-ray flux, solar wind, NOAA R/S/G scales, estimated HF band conditions. See [Space weather](#space-weather) |
+| Night Sky (`night_sky`) | Off by default. Stargazing rating, dark hours, seeing, moon, visible planets, aurora chance, next meteor shower. See [Night sky](#night-sky) |
 
 ### Header
 
@@ -273,7 +275,10 @@ same forecast response, so there are no fields for them.
 | Units | no | Imperial / Metric / SI / UK. Default Imperial |
 | Data Refresh Interval | no | Minutes between Pirate Weather polls, per station. Default 10, 5–60 range. See [API quota](#api-quota) |
 | Radar Source | no | NOAA (US only, default), RainViewer (worldwide), Auto, or Off |
-| Background Music Volume | no | 0–100. 0 disables. Needs your own files in `assets/music` |
+| Background Music Volume | no | 0–100. 0 disables. Default 50 |
+| WeatherAware Music | no | Off by default. Plays music matching the current weather instead of the generic folder. See [WeatherAware Music](#weatheraware-music) |
+| Space Weather Page (Ham Radio) | no | Off by default. Adds the page, and storm and blackout alerts to the ticker |
+| Night Sky Page (Astronomy) | no | Off by default. Adds the page for each location |
 | Resolution | no | 4K, 1080p, 720p or 480p. Default 1080p |
 | Video Bitrate | no | kbps. Default 3500 |
 | Surf Spot Coordinates (per station) | no | `lat, lon` of a surf break, separate from the forecast location. Adds the Surf Report page; blank hides it |
@@ -283,7 +288,7 @@ same forecast response, so there are no fields for them.
 | Auto-start Stations | no | On by default. Relaunch stations that were running after Dispatcharr restarts or the plugin updates |
 | Clock Format | no | Auto (12-hour for Imperial, 24-hour otherwise), 12-hour or 24-hour; applies to every time shown |
 | Language | no | On-screen text language: English (default) or Español. Changes the channel's labels, page titles and condition summaries; NWS alert text and news headlines are shown as provided |
-| Pages and Order | no | Comma-separated page names, in order; remove a name to hide that page. Blank shows all |
+| Pages and Order | no | Comma-separated page names, in order; remove a name to hide that page. Blank shows all. `space_weather` and `night_sky` go last when switched on, unless listed |
 | Seconds Per Page | no | 6–120, default 14 |
 
 Frame rate is fixed at 30 fps.
@@ -368,6 +373,42 @@ way the beach faces.
 If the coordinates are inland or otherwise have no marine forecast, the page
 says so instead of showing empty panels.
 
+## Space weather
+
+Turn on **Space Weather Page (Ham Radio)** for the figures on NOAA's
+[radio communications dashboard](https://www.spaceweather.gov/communities/radio-communications):
+solar flux, A index, planetary K index with the last 48 hours, X-ray flux,
+solar wind speed and Bz, and the R (radio blackout), S (radiation) and G
+(geomagnetic storm) scales now and for the next 24 hours. It comes from NOAA's
+public feeds every few minutes and uses no Pirate Weather calls. The data is
+the same worldwide, so a shared channel shows the page once per rotation.
+
+Geomagnetic storm watches, warnings and alerts (G1 and up) and HF radio
+blackouts (R2 and up) also join the ticker while in force, after any weather
+alerts.
+
+**The HF band table is an estimate.** NOAA publishes no per-band rating, so PWS
+applies a rule of thumb: higher solar flux opens the higher bands, a disturbed
+geomagnetic field degrades all of them, and a radio blackout degrades daytime
+paths. It knows nothing about your antenna, path or local noise.
+
+## Night sky
+
+Turn on **Night Sky Page (Astronomy)** for each location's stargazing outlook.
+Sun, moon and planet positions are calculated on your server. Cloud cover comes
+from the forecast already fetched, seeing and transparency from
+[7Timer!](https://www.7timer.info/), and aurora chance from NOAA's OVATION
+model. If one of those is unreachable its value shows as `--` and the rest of
+the page carries on.
+
+- **Rating** (EXCELLENT / GOOD / FAIR / POOR) is mostly cloud cover during the
+  dark hours still to come, marked down for moonlight and poor air.
+- **Dark skies** is astronomical darkness, when the sun is 18° or more down.
+  Far-north and far-south summers may have none.
+- **Planets** are those at least 10° up while the sky is dark enough, with when
+  and which way to look.
+- **Aurora chance** is for aurora directly overhead in the next hour or so.
+
 ## Background music
 
 A few example tracks ship with the plugin, so a fresh install has music out of
@@ -375,7 +416,7 @@ the box. Add your own `.mp3`, `.m4a`, `.aac`, `.flac`, `.ogg` or `.wav` files
 (or delete the examples to use only yours) in:
 
 ```
-pws/assets/music/
+assets/music/generic/
 ```
 
 Every track in the folder plays, one after another in shuffled order, mixed
@@ -384,6 +425,29 @@ finishes it is reshuffled and starts again, so the music never stops. The folder
 is rescanned on every pass, so tracks you add or remove are picked up without a
 restart. Mixed formats and sample rates are fine; a file that can't be decoded
 is skipped.
+
+Tracks sitting directly in `assets/music/`, where earlier versions kept them,
+still count as generic, so an upgrade doesn't lose your music.
+
+### WeatherAware Music
+
+Turn on **WeatherAware Music** to have the music follow the weather. Each
+condition has its own folder with one example track:
+
+| Folder | Plays when it's |
+|---|---|
+| `clear` | clear, day or night |
+| `cloudy` | cloudy or partly cloudy |
+| `rain` | raining |
+| `thunderstorm` | storming |
+| `snow` | snowing or sleeting |
+| `fog` | foggy |
+| `wind` | windy |
+
+Add your own files to any of them, or replace the examples. An empty folder
+falls back to generic. When conditions change and stay changed for five
+minutes, the current track fades out and one for the new weather starts. A
+channel shared by several stations follows its first station.
 
 If the folder is empty, or the volume is 0, the stream carries a silent audio
 track — the channel is valid and plays, there is simply nothing on the music
@@ -394,6 +458,7 @@ the station's log (`pws_station<N>.log`):
 
 ```
 [music] 12 track(s) in /data/plugins/pirate_weatharr_station/assets/music at 50% volume - playing all of them in shuffled order, repeating the whole list
+[music] weather is now 'rain'
 [music] now playing 'some-song.mp3'
 [music] no audio files in /data/plugins/pirate_weatharr_station/assets/music - the channel will be silent...
 [music] disabled (volume is 0)

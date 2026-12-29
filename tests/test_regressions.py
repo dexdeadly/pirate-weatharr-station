@@ -22,8 +22,9 @@ def spanish():
 
 def test_music_input_is_wired_up(tmp_path, monkeypatch):
     (tmp_path / "a.mp3").write_bytes(b"x")
-    monkeypatch.setattr(main, "start_music", lambda directory: "/tmp/fifo")
-    cfg = type("Cfg", (), {"music_volume": 0.5, "music_dir": str(tmp_path)})
+    monkeypatch.setattr(main, "start_music", lambda directory, get_icon=None: "/tmp/fifo")
+    cfg = type("Cfg", (), {"music_volume": 0.5, "music_dir": str(tmp_path),
+                         "weather_music": False})
     assert main._build_music_input(cfg) == ("/tmp/fifo", None)
 
 

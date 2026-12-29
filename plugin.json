@@ -1,7 +1,7 @@
 {
   "manifest_version": 2,
   "name": "PWS - Pirate Weather Station",
-  "version": "1.6.4",
+  "version": "1.7.0",
   "description": "TV-style weather channels powered by the Pirate Weather API. Runs up to three stations, each with its own location and Dispatcharr channel.",
   "author": "dexdeadly",
   "help_url": "https://github.com/dexdeadly/pirate-weatharr-station/issues",
@@ -165,14 +165,35 @@
       "min": 0,
       "max": 100,
       "step": 5,
-      "help_text": "0 disables music. A few example tracks are included in the plugin's assets/music folder; add your own .mp3/.m4a/.aac/.flac/.ogg/.wav files there (or remove the examples). Every track in the folder plays in shuffled order, and the whole list repeats (reshuffled) when it finishes. Files added or removed are picked up on the next pass. pws.log records each track as it starts."
+      "help_text": "0 disables music. Example tracks are included in the plugin's assets/music/generic folder; add your own .mp3/.m4a/.aac/.flac/.ogg/.wav files there (or remove the examples). Every track in the folder plays in shuffled order, and the whole list repeats (reshuffled) when it finishes. Files added or removed are picked up on the next pass. The station's log records each track."
+    },
+    {
+      "id": "weather_music",
+      "label": "WeatherAware Music",
+      "type": "boolean",
+      "default": false,
+      "help_text": "Match the music to the current weather. Off plays the generic folder. On plays the assets/music folder for the conditions right now: clear, cloudy, rain, thunderstorm, snow, fog or wind, each with an example track to add to or replace. An empty folder falls back to generic. A shared channel follows its first station."
+    },
+    {
+      "id": "space_weather",
+      "label": "Space Weather Page (Ham Radio)",
+      "type": "boolean",
+      "default": false,
+      "help_text": "Adds a page for radio operators: solar flux, A and K index, X-ray flux, solar wind, NOAA R/S/G scales and estimated HF band conditions. Geomagnetic storm and radio blackout alerts join the ticker. Data from NOAA SWPC; uses no Pirate Weather calls."
+    },
+    {
+      "id": "night_sky",
+      "label": "Night Sky Page (Astronomy)",
+      "type": "boolean",
+      "default": false,
+      "help_text": "Adds a stargazing page for each location: tonight's rating, dark hours, seeing, moon, visible planets, aurora chance and the next meteor shower. Uses no extra Pirate Weather calls."
     },
     {
       "id": "page_order",
       "label": "Pages and Order",
       "type": "string",
       "default": "current, hourly, daily, radar, regional, forecast_map, forecast_text, surf, almanac",
-      "help_text": "Pages to show, in order. Remove a name to hide that page; reorder names to reorder pages. Names: current, hourly, daily, radar, regional, forecast_map, forecast_text, surf, almanac. Radar needs a radar source and Surf a surf spot. Blank shows every page."
+      "help_text": "Pages to show, in order. Remove a name to hide that page; reorder names to reorder pages. Names: current, hourly, daily, radar, regional, forecast_map, forecast_text, surf, almanac. Radar needs a radar source and Surf a surf spot. Blank shows every page. space_weather and night_sky go last when switched on; add their names here to place them elsewhere."
     },
     {
       "id": "page_seconds",

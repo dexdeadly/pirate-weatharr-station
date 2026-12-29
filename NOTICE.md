@@ -46,6 +46,8 @@ backoff added.
 `pws/noaa_radar.py`, `pws/icons_anim.py`, `pws/layers/anim_icons.py`,
 `pws/layers/almanac.py`,
 `pws/layers/header_current.py`, `pws/layers/maps.py`, `pws/surf.py`,
+`pws/space_weather.py`, `pws/night_sky.py`, `pws/music.py`, `pws/lang.py`,
+`pws/layers/panels.py`, `pws/layers/space_weather.py`, `pws/layers/night_sky.py`,
 `pws/data/major_cities.py` (rewritten in v1.5.0; upstream's `us_cities.csv`
 table it used was removed),
 `pws/layers/surf.py` and `pws/layers/alert_bar.py` were written for this
@@ -79,7 +81,20 @@ independent implementations.
   Creative Commons Attribution 4.0, free for non-commercial use; tide
   predictions from [NOAA CO-OPS](https://tidesandcurrents.noaa.gov/) (public
   domain US government work)
-- Example background music in `assets/music/`:
+- Space weather and aurora forecasts: [NOAA Space Weather Prediction
+  Center](https://www.spaceweather.gov/) (public domain US government work)
+- Astronomical seeing and transparency: [7Timer!](https://www.7timer.info/),
+  free to use
+- Sun, moon and planet positions: orbital elements from Paul Schlyter's
+  [How to compute planetary positions](https://stjarnhimlen.se/comp/ppcomp.html)
+- Example WeatherAware Music by Kevin MacLeod
+  ([incompetech.com](https://incompetech.com)), licensed under
+  [Creative Commons Attribution 4.0](https://creativecommons.org/licenses/by/4.0/).
+  Changed from the originals: re-encoded to AAC and adjusted in loudness.
+  - "Sunshine" (`clear`), "Overcast" (`cloudy`), "Rains Will Fall" (`rain`),
+    "Thunder Dreams" (`thunderstorm`), "Frozen Star" (`snow`),
+    "Dark Fog" (`fog`), "Windswept" (`wind`)
+- Example background music in `assets/music/generic/`:
   - "Aurora" by Luke Bergs — [freetouse.com](https://freetouse.com)
   - "Shelter in Place" (track 333970) and three tracks by Redproductions
     (21024, 130528, 187839) — sourced from [Pixabay](https://pixabay.com/music/)

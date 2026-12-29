@@ -12,6 +12,12 @@ back-to-back without the glitches the concat demuxer has at boundaries.
 
 After every pass the folder is rescanned and reshuffled, so tracks added or
 removed while the station runs are picked up without a restart.
+
+Generic music is whatever sits in the music folder itself or its ``generic``
+subfolder. With WeatherAware Music on, tracks come from the subfolder for the
+current conditions instead (``rain``, ``snow``, ...), falling back to the
+generic ones when that has none, and a change in the weather fades the current
+track out.
 """
 from __future__ import annotations
 
@@ -24,6 +30,9 @@ import tempfile
 import threading
 import time
 from pathlib import Path
+from typing import Callable, Optional
+
+import numpy as np
 
 AUDIO_EXTS = {".mp3", ".m4a", ".aac", ".wav", ".flac", ".ogg", ".oga"}
 
@@ -33,8 +42,21 @@ AUDIO_EXTS = {".mp3", ".m4a", ".aac", ".wav", ".flac", ".ogg", ".oga"}
 _CHUNK = 4096
 _LEAD = 2.0
 
+#: A new condition must last this long before the music follows it, so a
+#: passing shower or a forecast wavering between two states doesn't cut tracks.
+_SETTLE_SEC = 300.0
+_FADE_SEC = 3.0
 
-def scan_tracks(directory: Path) -> list[Path]:
+#: normalize.icon_key() value -> music subfolder.
+CONDITION_FOLDERS = {
+    "clear-day": "clear", "clear-night": "clear",
+    "partly-cloudy-day": "cloudy", "partly-cloudy-night": "cloudy", "cloudy": "cloudy",
+    "rain": "rain", "thunderstorm": "thunderstorm", "snow": "snow",
+    "fog": "fog", "wind": "wind",
+}
+
+
+def _audio_files(directory: Path) -> list[Path]:
     try:
         return [
             p for p in sorted(directory.iterdir())
@@ -44,15 +66,37 @@ def scan_tracks(directory: Path) -> list[Path]:
         return []
 
 
+def scan_tracks(directory: Path, condition: Optional[str] = None) -> list[Path]:
+    """
+    Tracks for a condition folder if it has any, else the generic ones. A file
+    present both loose and in ``generic`` (left by an upgrade) counts once.
+    """
+    if condition:
+        matched = _audio_files(directory / condition)
+        if matched:
+            return matched
+    generic = {p.name: p for p in _audio_files(directory)}
+    generic.update((p.name, p) for p in _audio_files(directory / "generic"))
+    return list(generic.values())
+
+
 class MusicFeeder:
-    def __init__(self, directory: Path, fifo_path: Path, sample_rate: int = 48000):
+    def __init__(self, directory: Path, fifo_path: Path, sample_rate: int = 48000,
+                 get_icon: Optional[Callable[[], Optional[str]]] = None):
         self.directory = directory
+        # WeatherAware Music: returns the current condition's icon key, or
+        # None while unknown. Not given = generic music only.
+        self.get_icon = get_icon
+        self._condition: Optional[str] = None
+        self._pending: tuple[Optional[str], float] = (None, 0.0)
+        self._playlist: set[Path] = set()
         self.fifo_path = fifo_path
         self.sample_rate = int(sample_rate)
         self._stop = threading.Event()
         self._thread: threading.Thread | None = None
         self._decoder: subprocess.Popen | None = None
         self._last_track: Path | None = None
+        self._changed = False       # the last track was cut for the weather
         # Real-time pacing: audio is written no further than _LEAD seconds
         # ahead of the wall clock, measured from when the current reader
         # connected. Without this ffmpeg slurps the pipe as fast as it can and
@@ -83,8 +127,32 @@ class MusicFeeder:
 
     # --------------------------------------------------------------- playback
 
+    def _follow_weather(self, now: Optional[float] = None) -> bool:
+        """Track the current condition; True when the music should change."""
+        if self.get_icon is None:
+            return False
+        now = time.monotonic() if now is None else now
+        try:
+            wanted = CONDITION_FOLDERS.get(self.get_icon() or "")
+        except Exception:
+            wanted = None
+        if wanted is None or wanted == self._condition:
+            self._pending = (None, 0.0)     # unknown: stay with what's playing
+            return False
+        if self._condition is not None:
+            if self._pending[0] != wanted:
+                self._pending = (wanted, now)
+            if now - self._pending[1] < _SETTLE_SEC:
+                return False
+        print(f"[music] weather is now '{wanted}'", flush=True)
+        self._condition, self._pending = wanted, (None, 0.0)
+        # Two conditions can share the generic tracks: nothing to change then.
+        return set(scan_tracks(self.directory, wanted)) != self._playlist
+
     def _next_pass(self) -> list[Path]:
-        tracks = scan_tracks(self.directory)
+        self._follow_weather()
+        tracks = scan_tracks(self.directory, self._condition)
+        self._playlist = set(tracks)
         random.shuffle(tracks)
         # Don't play the same song twice in a row across a reshuffle.
         if len(tracks) > 1 and tracks[0] == self._last_track:
@@ -106,7 +174,8 @@ class MusicFeeder:
                 continue
             played_any = False
             for track in tracks:
-                if self._stop.is_set():
+                if self._stop.is_set() or self._follow_weather():
+                    played_any = True       # not a failure: start a new pass
                     break
                 if fd is None:
                     fd = self._open_writer()
@@ -114,6 +183,8 @@ class MusicFeeder:
                         return
                 ok, fd = self._play(track, fd)
                 played_any = played_any or ok
+                if self._changed:
+                    break
             if not played_any:
                 # Every file failed to decode; don't spin.
                 fd = self._silence(10, fd)
@@ -142,6 +213,10 @@ class MusicFeeder:
         """Decode one track into the pipe. Returns (played_ok, fd_to_keep_using)."""
         print(f"[music] now playing '{track.name}'", flush=True)
         self._last_track = track
+        self._changed = False
+        fade = 0        # bytes of fade-out written so far, once it has begun
+        fade_len = int(_FADE_SEC * self._bytes_per_sec)
+        next_check = 0.0
         cmd = [
             "ffmpeg", "-nostdin", "-hide_banner", "-loglevel", "error",
             "-i", str(track), "-vn", "-sn", "-dn",
@@ -163,14 +238,24 @@ class MusicFeeder:
                 if not data:
                     break
                 pending += data
-                while len(pending) >= _CHUNK:
+                while len(pending) >= _CHUNK and fade < fade_len:
                     self._pace()
-                    os.write(fd, pending[:_CHUNK])
+                    chunk = pending[:_CHUNK]
+                    if not self._changed and time.monotonic() >= next_check:
+                        next_check = time.monotonic() + 5.0
+                        self._changed = self._follow_weather()
+                    if self._changed:
+                        gain = 1.0 - fade / fade_len
+                        chunk = (np.frombuffer(chunk, "<i2") * gain).astype("<i2").tobytes()
+                        fade += _CHUNK
+                    os.write(fd, chunk)
                     self._bytes_sent += _CHUNK
                     pending = pending[_CHUNK:]
                     wrote += _CHUNK
+                if fade >= fade_len:
+                    return True, fd
             # Flush the tail, trimmed to whole stereo frames.
-            tail = len(pending) - (len(pending) % 4)
+            tail = 0 if self._changed else len(pending) - (len(pending) % 4)
             if tail:
                 self._pace()
                 os.write(fd, pending[:tail])
@@ -244,14 +329,15 @@ class MusicFeeder:
             pass
 
 
-def start_music(directory: Path, sample_rate: int = 48000) -> str | None:
+def start_music(directory: Path, sample_rate: int = 48000,
+                get_icon: Optional[Callable[[], Optional[str]]] = None) -> str | None:
     """Create the pipe, start the feeder and return the pipe path (or None)."""
     if not hasattr(os, "mkfifo"):
         return None
     key = os.environ.get("PWS_PLUGIN_KEY", "pws")
     station = os.environ.get("PWS_STATION_INDEX", "1")
     fifo = Path(tempfile.gettempdir()) / f"{key}_station{station}_{os.getpid()}_music.pcm"
-    feeder = MusicFeeder(directory, fifo, sample_rate)
+    feeder = MusicFeeder(directory, fifo, sample_rate, get_icon)
     try:
         feeder.start()
     except OSError as exc:

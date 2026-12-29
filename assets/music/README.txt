@@ -1,13 +1,19 @@
 Background music for PWS.
 
-Drop .mp3/.m4a/.aac/.flac/.ogg/.wav files in this folder. Every track plays in
-shuffled order under the video, at the volume set in the plugin settings
-("Background Music Volume"), and the list reshuffles and repeats when it ends.
-Files added or removed are picked up on the next pass, no restart needed; the
-station's log records each track as it starts.
+generic/       Plays on every channel by default. Every track plays in shuffled
+               order at the volume set in the plugin settings, and the list
+               reshuffles and repeats when it ends.
 
-Set that volume to 0 to disable music entirely.
+clear/ cloudy/ rain/ thunderstorm/ snow/ fog/ wind/
+               Used when "WeatherAware Music" is on: the folder matching the
+               current weather plays instead. An empty one falls back to generic.
 
-A few example tracks ship in this folder so the channel has music out of the
-box. Add your own alongside them, or delete them to use only yours. Credits for
-the included tracks are in NOTICE.md.
+Drop .mp3/.m4a/.aac/.flac/.ogg/.wav files into any of them. Files added or
+removed are picked up on the next pass, no restart needed; the station's log
+records each track as it starts. Files placed directly in this folder count as
+generic.
+
+Set "Background Music Volume" to 0 to disable music entirely.
+
+An example track or more ships in each folder. Add your own alongside them, or
+delete them to use only yours. Credits for the included tracks are in NOTICE.md.

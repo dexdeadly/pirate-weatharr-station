@@ -19,6 +19,9 @@ BASE_HEIGHT = 1080
 PAGE_NAMES = ("current", "hourly", "daily", "radar", "regional",
               "forecast_map", "forecast_text", "surf", "almanac")
 
+#: Pages shown only when asked for by name.
+OPTIONAL_PAGES = ("space_weather", "night_sky")
+
 
 def parse_pages(raw: str | None) -> list[str]:
     """'daily, current radar' -> known page names in that order, de-duplicated.
@@ -26,7 +29,7 @@ def parse_pages(raw: str | None) -> list[str]:
     seen: list[str] = []
     for token in (raw or "").replace(",", " ").split():
         name = token.strip().lower().replace("-", "_")
-        if name in PAGE_NAMES and name not in seen:
+        if name in PAGE_NAMES + OPTIONAL_PAGES and name not in seen:
             seen.append(name)
     return seen or list(PAGE_NAMES)
 
@@ -111,6 +114,7 @@ class Config:
     music_dir: str | None
     music_fifo: str | None
     music_volume: float
+    weather_music: bool
     user_agent: str
 
     # Surf report (optional; blank lat/lon hides the page)
@@ -179,7 +183,8 @@ def parse_args(argv: list[str] | None = None) -> Config:
                       type=int, default=120)
     data.add_argument("--page-seconds", dest="page_duration_sec", type=int, default=14)
     data.add_argument("--pages", type=str, default=",".join(PAGE_NAMES),
-                      help="Pages to show, in order: " + ", ".join(PAGE_NAMES))
+                      help="Pages to show, in order: "
+                           + ", ".join(PAGE_NAMES + OPTIONAL_PAGES))
     data.add_argument("--clock", choices=("auto", "12", "24"), default="auto",
                       help="12- or 24-hour times; auto = 12h for 'us' units, else 24h")
     data.add_argument("--tz", "--timezone", dest="timezone", type=str, default=None,
@@ -188,6 +193,8 @@ def parse_args(argv: list[str] | None = None) -> Config:
     data.add_argument("--music-fifo", type=str, default=None)
     data.add_argument("--music-volume", type=float, default=0.5,
                       help="Background music gain, 0.0 silences it")
+    data.add_argument("--weather-music", action="store_true",
+                      help="WeatherAware Music: match the music to current conditions")
     # Identifies the app (and where to reach its maintainer) to the free
     # services it uses - OpenStreetMap and the NWS both require this.
     data.add_argument("--user-agent", type=str,
@@ -245,6 +252,7 @@ def parse_args(argv: list[str] | None = None) -> Config:
         music_dir=args.music_dir or _default_music_dir(),
         music_fifo=args.music_fifo,
         music_volume=max(0.0, min(1.0, args.music_volume)),
+        weather_music=args.weather_music,
         user_agent=args.user_agent,
         surf_lat=args.surf_lat if args.surf_lon is not None else None,
         surf_lon=args.surf_lon if args.surf_lat is not None else None,
