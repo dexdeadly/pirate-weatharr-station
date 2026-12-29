@@ -53,7 +53,9 @@ class AlertPageLayer(PanelPage):
             self.text(draw, (pad, y), regions, 36, w - pad * 2)
             y += self.s(64)
 
-        what = paragraphs(alert.get("description"))
+        # The area can be dozens of counties: last, where it can be cut short
+        # without losing the hazard and its impacts.
+        what = sorted(paragraphs(alert.get("description")), key=lambda p: p.startswith("WHERE: "))
         advice = paragraphs(alert.get("instruction"))
         bottom = h - self.s(28)
         if what and advice:

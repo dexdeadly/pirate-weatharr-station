@@ -10,6 +10,42 @@ Based on [OkinawaBoss/WeatharrStation](https://github.com/OkinawaBoss/WeatharrSt
 rebuilt around a single-call weather provider, square-cornered broadcast
 graphics and animated icons. See [NOTICE.md](NOTICE.md) for what is reused.
 
+![A new weather alert, full screen](screenshots/weather_alert.jpg)
+
+## New features
+
+- **Weather alerts break in.** A new alert stops the music, plays an alert sound
+  and fills the screen for 30 seconds, then the channel picks up where it was.
+  US alerts are checked every 30 seconds. [More](#new-alert-interruptions)
+- **Space Weather / Ham Conditions.** Solar flux, K index, NOAA storm scales and
+  estimated HF band conditions, plus the aurora forecast, the Sun in
+  ultraviolet, HF absorption and the space weather overview.
+  [More](#space-weather)
+- **Night Sky and Cloud Cover.** Tonight's stargazing rating, dark hours, moon,
+  planets, aurora chance and meteor showers, then an animated satellite cloud
+  map. [More](#night-sky)
+- **WeatherAware Music.** Music that matches the weather: rain, thunderstorms,
+  snow, fog and more. [More](#weatheraware-music)
+
+Alert interruptions are on by default. The other three are switched on in the
+plugin settings.
+
+## Screenshots
+
+Every page the channel can show. The images are in
+[`screenshots/`](screenshots).
+
+| | |
+|---|---|
+| ![Current Conditions](screenshots/current.jpg)<br>**Current Conditions** | ![12-Hour Trend](screenshots/hourly.jpg)<br>**12-Hour Trend** |
+| ![7-Day Forecast](screenshots/daily.jpg)<br>**7-Day Forecast** | ![Live Radar](screenshots/radar.jpg)<br>**Live Radar** |
+| ![Regional Conditions](screenshots/regional.jpg)<br>**Regional Conditions** | ![Forecast Highs](screenshots/forecast_map.jpg)<br>**Forecast Highs** |
+| ![Extended Forecast](screenshots/forecast_text.jpg)<br>**Extended Forecast** | ![Surf Report](screenshots/surf.jpg)<br>**Surf Report** |
+| ![Almanac](screenshots/almanac.jpg)<br>**Almanac** | ![Space Weather / Ham Conditions](screenshots/space_weather.jpg)<br>**Space Weather / Ham Conditions** |
+| ![Aurora and Sun](screenshots/space_weather_aurora_sun.jpg)<br>**Aurora and Sun** | ![HF Absorption and Overview](screenshots/space_weather_absorption_overview.jpg)<br>**HF Absorption and Overview** |
+| ![Night Sky](screenshots/night_sky.jpg)<br>**Night Sky** | ![Cloud Cover](screenshots/cloud_cover.jpg)<br>**Cloud Cover** |
+| ![Weather Alert](screenshots/weather_alert.jpg)<br>**Weather Alert** |  |
+
 ---
 
 ## Pages

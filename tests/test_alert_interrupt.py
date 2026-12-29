@@ -192,6 +192,14 @@ def test_bulletin_text_is_unwrapped():
     assert paragraphs(None) == []
 
 
+def test_long_area_list_does_not_push_out_the_impacts(monkeypatch):
+    shown = []
+    monkeypatch.setattr(AlertPageLayer, "_column", lambda self, draw, box, title, blocks, color: shown.extend(blocks))
+    data = alert(description="* WHAT...Flooding.\n\n* WHERE...Many counties.\n\n* IMPACTS...Rivers may rise.")
+    AlertPageLayer(0, 0, 1824, 708, get_report=lambda: alert_report(data)).tick(0)
+    assert shown == ["WHAT: Flooding.", "IMPACTS: Rivers may rise.", "WHERE: Many counties."]
+
+
 @pytest.mark.parametrize("size", [(810, 314), (1824, 708), (3648, 1416)])
 @pytest.mark.parametrize("text", ["", BULLETIN, BULLETIN * 30])
 def test_alert_page_paints(size, text):
